@@ -40,6 +40,12 @@ Clone with `git clone --recurse-submodules`. cFS builds on Linux, so the cFS bui
 3. Add the name to `modules/msg/replaced.cmake`.
 4. Run `make check` and `make rs`.
 
+## Export control
+
+This repository contains publicly available open-source software implemented solely from public specifications (NASA's open-source cFS and CCSDS Blue Books). It does not contain ITAR-controlled technical data or non-standard cryptography. Downstream users and integrators are responsible for determining and complying with any applicable export control laws (such as the EAR or ITAR) when incorporating this software into their own products, closed-source distributions, or flight systems.
+
+Do not submit ITAR-controlled technical data, proprietary mission configurations, or non-public test vectors in issues or pull requests.
+
 ## Licence
 
 Apache-2.0, the licence of cFS; see [LICENSE](LICENSE) and [NOTICE](NOTICE).
