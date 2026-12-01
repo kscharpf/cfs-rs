@@ -12,7 +12,7 @@ ENV RUSTUP_HOME=/opt/rustup \
     CARGO_HOME=/cargo \
     PATH=/opt/rustup-bin:/cargo/bin:$PATH
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-      | CARGO_HOME=/opt/rustup-init sh -s -- -y --no-modify-path --profile minimal --default-toolchain 1.100.0 \
+      | CARGO_HOME=/opt/rustup-init sh -s -- -y --no-modify-path --profile minimal --default-toolchain 1.100.1 \
           --component clippy,rustfmt \
  && CARGO_HOME=/opt/rustup-init /opt/rustup-init/bin/cargo install --locked bindgen-cli \
  && mkdir -p /opt/rustup-bin \

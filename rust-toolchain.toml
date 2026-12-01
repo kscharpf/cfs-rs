@@ -1,5 +1,5 @@
 # Pinned stable toolchain matching `workspace.package.rust-version` in Cargo.toml.
 [toolchain]
-channel = "1.100.0"
+channel = "1.100.1"
 profile = "minimal"
 components = ["clippy", "rustfmt"]
