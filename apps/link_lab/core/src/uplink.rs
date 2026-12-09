@@ -448,7 +448,7 @@ impl UslpUplink {
         )?);
         let farm = Farm1::new(
             Farm1Config {
-                vc_id: TcVcId::from_const::<{ uslp_up::VCID }>(),
+                vc_id: vc,
                 status: ClcwStatus::new(config.cop1_status_field).ok_or(bad)?,
                 window: Farm1Window::retransmission_allowed(u16::from(config.cop1_w))?,
             },

@@ -115,23 +115,28 @@ struct Uslp;
 
 /// Protocol-specific downlink behaviour behind [`FrameDownlink`].
 trait DownProtocol {
+    /// Protocol-typed virtual channel identifier (`VcId<3>` for TM, `VcId<6>` for AOS/USLP).
+    type Vc: Copy;
     /// Octets of the data field the generator produces (at most [`TM_DATA_FIELD_LEN`]).
     const FIELD_LEN: usize;
     /// Idle virtual channel offering `IdleField`s when no data VC offers (AOS), or `None` for OID.
-    const IDLE_VC: Option<u8>;
+    const IDLE_VC: Option<Self::Vc>;
     /// Maximum packet length accepted by the generators, in octets.
     const MAX_PACKET_LEN: u16;
     /// Idle fill octet.
     const IDLE_PATTERN: u8;
 
-    /// Converts a [`DataVc`] into the protocol's raw VC identifier.
-    fn data_vcid(vc: DataVc) -> u8;
+    /// Converts a [`DataVc`] into the protocol's typed VC identifier.
+    fn data_vcid(vc: DataVc) -> Self::Vc;
+
+    /// Extracts the raw `u8` VCID for the protocol-erased [`ChannelMux`].
+    fn raw_vcid(vc: Self::Vc) -> u8;
 
     /// Validates protocol-specific fields in `config`.
     fn validate_config(config: &LinkConfig) -> Result<()>;
 
     /// Channel configuration for the packet generators.
-    fn channel(vc: u8) -> Result<PacketChannel>;
+    fn channel(vc: Self::Vc) -> Result<PacketChannel>;
 
     /// Builds the channel multiplexer for `config`.
     fn make_mux(config: &LinkConfig) -> Result<DownMux>;
@@ -147,13 +152,18 @@ trait DownProtocol {
 }
 
 impl DownProtocol for Tm {
+    type Vc = VcId<3>;
     const FIELD_LEN: usize = TM_DATA_FIELD_LEN;
-    const IDLE_VC: Option<u8> = None;
+    const IDLE_VC: Option<Self::Vc> = None;
     const MAX_PACKET_LEN: u16 = tm::MAX_PACKET_LENGTH;
     const IDLE_PATTERN: u8 = tm::IDLE_PATTERN;
 
-    fn data_vcid(vc: DataVc) -> u8 {
-        vc.tm_vcid().get()
+    fn data_vcid(vc: DataVc) -> Self::Vc {
+        vc.tm_vcid()
+    }
+
+    fn raw_vcid(vc: Self::Vc) -> u8 {
+        vc.get()
     }
 
     fn validate_config(config: &LinkConfig) -> Result<()> {
@@ -163,10 +173,8 @@ impl DownProtocol for Tm {
         Ok(())
     }
 
-    fn channel(vc: u8) -> Result<PacketChannel> {
-        Ok(PacketChannel::Tm {
-            vc: VcId::<3>::try_from(vc)?,
-        })
+    fn channel(vc: Self::Vc) -> Result<PacketChannel> {
+        Ok(PacketChannel::Tm { vc })
     }
 
     fn make_mux(config: &LinkConfig) -> Result<DownMux> {
@@ -213,13 +221,18 @@ fn make_aos_vc(scid: SpacecraftId<10>, id: VcId<6>, rank: u8) -> Result<MuxVcCon
 }
 
 impl DownProtocol for Aos {
+    type Vc = VcId<6>;
     const FIELD_LEN: usize = AOS_MPDU_LEN;
-    const IDLE_VC: Option<u8> = Some(aos::VCID_IDLE);
+    const IDLE_VC: Option<Self::Vc> = Some(VcId::<6>::from_const::<{ aos::VCID_IDLE }>());
     const MAX_PACKET_LEN: u16 = aos::MAX_PACKET_LENGTH;
     const IDLE_PATTERN: u8 = aos::IDLE_PATTERN;
 
-    fn data_vcid(vc: DataVc) -> u8 {
-        vc.aos_vcid().get()
+    fn data_vcid(vc: DataVc) -> Self::Vc {
+        vc.aos_vcid()
+    }
+
+    fn raw_vcid(vc: Self::Vc) -> u8 {
+        vc.get()
     }
 
     fn validate_config(config: &LinkConfig) -> Result<()> {
@@ -233,9 +246,9 @@ impl DownProtocol for Aos {
         Ok(())
     }
 
-    fn channel(vc: u8) -> Result<PacketChannel> {
+    fn channel(vc: Self::Vc) -> Result<PacketChannel> {
         Ok(PacketChannel::Aos {
-            vc: VcId::<6>::try_from(vc)?,
+            vc,
             params: AosParams {
                 edition: AosEdition::Issue5,
             },
@@ -308,13 +321,18 @@ fn make_uslp_vc(scid: SpacecraftId<16>, id: VcId<6>, rank: u8) -> Result<MuxVcCo
 }
 
 impl DownProtocol for Uslp {
+    type Vc = VcId<6>;
     const FIELD_LEN: usize = USLP_TFDF_LEN;
-    const IDLE_VC: Option<u8> = None;
+    const IDLE_VC: Option<Self::Vc> = None;
     const MAX_PACKET_LEN: u16 = uslp_down::MAX_PACKET_LENGTH;
     const IDLE_PATTERN: u8 = uslp_down::IDLE_PATTERN;
 
-    fn data_vcid(vc: DataVc) -> u8 {
-        vc.uslp_vcid().get()
+    fn data_vcid(vc: DataVc) -> Self::Vc {
+        vc.uslp_vcid()
+    }
+
+    fn raw_vcid(vc: Self::Vc) -> u8 {
+        vc.get()
     }
 
     fn validate_config(config: &LinkConfig) -> Result<()> {
@@ -324,9 +342,9 @@ impl DownProtocol for Uslp {
         Ok(())
     }
 
-    fn channel(vc: u8) -> Result<PacketChannel> {
+    fn channel(vc: Self::Vc) -> Result<PacketChannel> {
         Ok(PacketChannel::Uslp {
-            vc: VcId::<6>::try_from(vc)?,
+            vc,
             params: UslpParams::new(
                 Upid::Packets,
                 MapId::<4>::from_const::<{ uslp_down::MAP_ID }>(),
@@ -382,7 +400,7 @@ impl DownProtocol for Uslp {
 }
 
 fn make_generator<P: DownProtocol, const Q: usize>(
-    vc: u8,
+    vc: P::Vc,
     deadline_us: Option<u64>,
     policy: IdlePolicy,
     max_packet_len: usize,
@@ -409,13 +427,13 @@ struct VcChannel<const Q: usize = TM_QUEUE_LEN> {
 
 impl<const Q: usize> VcChannel<Q> {
     fn new<P: DownProtocol>(
-        vc: u8,
+        vc: P::Vc,
         deadline_us: Option<u64>,
         policy: IdlePolicy,
         max_packet_len: usize,
     ) -> Result<Self> {
         Ok(Self {
-            vc,
+            vc: P::raw_vcid(vc),
             generator: make_generator::<P, Q>(vc, deadline_us, policy, max_packet_len)?,
         })
     }

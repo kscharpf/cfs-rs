@@ -334,7 +334,7 @@ Level `Cop1`. Most of the work is already in WP-4.
   - [`kscharpf/metal-ccsds#588`](https://github.com/kscharpf/metal-ccsds/issues/588) (A-1): out-of-process node protocol over TCP and external `core-cpu1` launcher — implemented and consumed.
   - [`kscharpf/metal-ccsds#589`](https://github.com/kscharpf/metal-ccsds/issues/589) (A-2): release tag containing `refapp/` and golden traces — resolved; workspace pins tag `v0.10.0` (`2e229df7`).
   - [`kscharpf/metal-ccsds#590`](https://github.com/kscharpf/metal-ccsds/issues/590) (A-3): `FlightNode` packet-level phase (`handle_delivered`) made public — implemented and consumed by `cmd_lab` / `hk_lab` / `pl_lab`.
-  - [`kscharpf/metal-ccsds#591`](https://github.com/kscharpf/metal-ccsds/issues/591) (A-4): `SpacePacketHeader` decode made public — open; non-blocking because packets arrive whole and `SpacePacket::decode_exact` suffices.
+  - [`kscharpf/metal-ccsds#591`](https://github.com/kscharpf/metal-ccsds/issues/591) (A-4): `SpacePacketHeader` decode made public — resolved in `v0.10.0` (`link_lab` continues using `SpacePacket::decode_exact` because packets arrive whole).
   - [`kscharpf/metal-ccsds#718`](https://github.com/kscharpf/metal-ccsds/issues/718): `Farm1Input::from_uslp` — resolved in `v0.10.0`; `link-lab-core` now uses `Farm1Input::from_uslp` directly.
   - `ccsds-link` requires the `epp` feature alongside `spp` (`Cargo.toml` enables `epp`, `aos`, and `uslp` in addition to the L11 feature list).
 - **Post-v1 options:** Tracked in [`kscharpf/cfs-rs#27`](https://github.com/kscharpf/cfs-rs/issues/27) (four of five now implemented; see §8).
