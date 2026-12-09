@@ -7,8 +7,8 @@ For the coordinator (`gemini-4-hydrogen-high`, Hydrogen with high effort): the m
 | Role | Model / Effort | Template |
 |---|---|---|
 | **Coordinator** | `gemini-4-hydrogen-high` (Hydrogen, high effort) | This document |
-| **Implementer** | `gemini-4-hydrogen-low` (Hydrogen, low effort) | [`.claude/agents/implementer.md`](../../.claude/agents/implementer.md) |
-| **Reviewer** | `gemini-4-hydrogen-xhigh` (Hydrogen, extra-high effort) | [`.claude/agents/reviewer.md`](../../.claude/agents/reviewer.md) |
+| **Implementer** | `gemini-4-hydrogen-low` (Hydrogen, low effort) | [`.agents/agents/implementer.md`](../../.agents/agents/implementer.md) |
+| **Reviewer** | `gemini-4-hydrogen-xhigh` (Hydrogen, extra-high effort) | [`.agents/agents/reviewer.md`](../../.agents/agents/reviewer.md) |
 
 ## Dispatch
 
