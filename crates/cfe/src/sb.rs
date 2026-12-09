@@ -1,5 +1,8 @@
 //! Software Bus (SB) safe wrappers.
 
+use core::mem::MaybeUninit;
+use core::ptr::NonNull;
+
 use crate::status::Status;
 
 /// A Software Bus message identifier.
@@ -118,7 +121,7 @@ pub const fn is_pipe_timeout(status: Status) -> bool {
 /// The buffer is valid until the mutable borrow of the [`Pipe`] ends.
 #[derive(Debug)]
 pub struct ReceivedBuffer<'a> {
-    ptr: *const cfe_sys::CFE_SB_Buffer_t,
+    ptr: NonNull<cfe_sys::CFE_SB_Buffer_t>,
     _pipe: core::marker::PhantomData<&'a Pipe>,
 }
 
@@ -126,14 +129,15 @@ impl ReceivedBuffer<'_> {
     /// Returns a shared reference to the message header.
     #[must_use]
     pub const fn msg(&self) -> &cfe_sys::CFE_MSG_Message_t {
-        // SAFETY: ptr is non-null and points to a valid CFE_SB_Buffer_t whose first field is CFE_MSG_Message_t.
-        unsafe { &(*self.ptr).Msg }
+        // SAFETY: `self.ptr` is guaranteed non-null by `NonNull` and points to a valid
+        // `CFE_SB_Buffer_t` whose first field is `CFE_MSG_Message_t`.
+        unsafe { &(*self.ptr.as_ptr()).Msg }
     }
 
     /// Returns the raw pointer to the underlying buffer.
     #[must_use]
     pub const fn as_ptr(&self) -> *const cfe_sys::CFE_SB_Buffer_t {
-        self.ptr
+        self.ptr.as_ptr().cast_const()
     }
 
     /// Returns the message ID of the received message.
@@ -162,7 +166,7 @@ impl ReceivedBuffer<'_> {
         if status != cfe_sys::CFE_SUCCESS.cast_signed() || total_size == 0 {
             return &[];
         }
-        let ptr = self.ptr.cast::<u8>();
+        let ptr = self.as_ptr().cast::<u8>();
         // SAFETY: `self.ptr` points to the full SB buffer allocation (without narrowing
         // provenance to `CFE_MSG_Message_t`), and `CFE_MSG_GetSize` returned `total_size`
         // initialized bytes within that buffer.
@@ -172,7 +176,7 @@ impl ReceivedBuffer<'_> {
     /// Returns a slice of the message user data payload.
     #[must_use]
     pub fn user_data(&self) -> &[u8] {
-        let msg_ptr = self.ptr.cast::<cfe_sys::CFE_MSG_Message_t>().cast_mut();
+        let msg_ptr = self.ptr.cast::<cfe_sys::CFE_MSG_Message_t>().as_ptr();
         // SAFETY: `msg_ptr` is derived from `self.ptr` (preserving full SB buffer provenance)
         // and points to a valid received message.
         let data = unsafe { cfe_sys::CFE_SB_GetUserData(msg_ptr) };
@@ -346,22 +350,24 @@ impl Pipe {
     ///
     /// Returns `Err(Status)` if pipe read fails, times out, or if the buffer pointer is null.
     pub fn receive_buffer(&mut self, timeout: Timeout) -> Result<ReceivedBuffer<'_>, Status> {
-        let mut buf_ptr: *mut cfe_sys::CFE_SB_Buffer_t = core::ptr::null_mut();
-        // SAFETY: buf_ptr is a valid pointer-to-pointer; pipe id is valid.
+        let mut buf_ptr = MaybeUninit::<*mut cfe_sys::CFE_SB_Buffer_t>::uninit();
+        // SAFETY: `buf_ptr.as_mut_ptr()` is a valid out-pointer; `self.id` is a valid pipe ID.
         let status = unsafe {
-            cfe_sys::CFE_SB_ReceiveBuffer(&raw mut buf_ptr, self.id.to_raw(), timeout.to_raw())
+            cfe_sys::CFE_SB_ReceiveBuffer(buf_ptr.as_mut_ptr(), self.id.to_raw(), timeout.to_raw())
         };
         let status = Status::from_raw(status);
         if !status.is_success() {
-            Err(status)
-        } else if buf_ptr.is_null() {
-            Err(Status::from_raw(cfe_sys::CFE_SB_PIPE_RD_ERR))
-        } else {
-            Ok(ReceivedBuffer {
-                ptr: buf_ptr,
-                _pipe: core::marker::PhantomData,
-            })
+            return Err(status);
         }
+        // SAFETY: `CFE_SB_ReceiveBuffer` succeeded, so it initialized `buf_ptr`.
+        let buf_ptr = unsafe { buf_ptr.assume_init() };
+        let Some(ptr) = NonNull::new(buf_ptr) else {
+            return Err(Status::from_raw(cfe_sys::CFE_SB_PIPE_RD_ERR));
+        };
+        Ok(ReceivedBuffer {
+            ptr,
+            _pipe: core::marker::PhantomData,
+        })
     }
 
     /// Returns options currently set on this pipe.
