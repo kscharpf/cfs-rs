@@ -11,9 +11,6 @@ pub mod downlink;
 pub mod event;
 pub mod uplink;
 
-pub use aldis::core::ids::SpacecraftId;
-use aldis::core::{Error, ErrorKind, Result};
-use aldis::spp::{PacketType, SpacePacket};
 pub use config::{ApidRoute, DataVc, LinkConfig, LinkMode, MAX_APID_ROUTES, RealtimeConfig};
 pub use downlink::{
     AOS_MPDU_LEN, DownlinkState, TM_DATA_FIELD_LEN, TM_FRAME_LEN, TM_QUEUE_LEN, USLP_TFDF_LEN,
@@ -23,11 +20,14 @@ pub use event::{
     APP_FRAME_REJECTED, APP_GAP_DISCARD, APP_PACKET_REJECTED, APP_SDU_TOO_LONG,
     APP_SEQUENCE_VIOLATION, APP_UNKNOWN_MAP, LAYER_FARM1, LAYER_RECEIVER,
 };
+pub use metal_ccsds::core::ids::SpacecraftId;
+use metal_ccsds::core::{Error, ErrorKind, Result};
+use metal_ccsds::spp::{PacketType, SpacePacket};
 pub use refapp_scenario::{Instant, Variant};
 pub use uplink::{
-    MAX_REASSEMBLY_AREA_LEN, MAX_UPLINK_FRAME_LEN, TC_ASSEMBLY_LEN, TC_FDU_BUF_LEN,
-    TC_FRAME_AREA_LEN, TC_MAX_FRAME_LEN, TC_MAX_PACKET_LEN, TC_REASSEMBLY_AREA_LEN,
-    USLP_MAX_FRAME_LEN, USLP_MAX_PACKET_LEN, UplinkBuffers, UplinkMode, UplinkState,
+    MAX_REASSEMBLY_AREA_LEN, MAX_UPLINK_FRAME_LEN, TC_ASSEMBLY_LEN, TC_FRAME_AREA_LEN,
+    TC_MAX_FRAME_LEN, TC_MAX_PACKET_LEN, TC_REASSEMBLY_AREA_LEN, USLP_MAX_FRAME_LEN,
+    USLP_MAX_PACKET_LEN, UplinkBuffers, UplinkMode, UplinkState,
 };
 
 /// Minimum byte length of a cFE command packet (`sizeof(CFE_MSG_CommandHeader_t)`).
@@ -100,7 +100,6 @@ pub struct Link {
     slot_field_buf: [u8; TM_DATA_FIELD_LEN],
     slot_frame_buf: [u8; TM_FRAME_LEN],
     up_frame_area: [u8; MAX_UPLINK_FRAME_LEN],
-    up_fdu_buf: [u8; TC_FDU_BUF_LEN],
     up_reassembly_area: [u8; MAX_REASSEMBLY_AREA_LEN],
 }
 
@@ -145,7 +144,6 @@ impl Link {
             slot_field_buf: [0_u8; TM_DATA_FIELD_LEN],
             slot_frame_buf: [0_u8; TM_FRAME_LEN],
             up_frame_area: [0_u8; MAX_UPLINK_FRAME_LEN],
-            up_fdu_buf: [0_u8; TC_FDU_BUF_LEN],
             up_reassembly_area: [0_u8; MAX_REASSEMBLY_AREA_LEN],
         })
     }
@@ -182,7 +180,6 @@ impl Link {
             Level::Frames | Level::Cop1 => {
                 let mut buffers = UplinkBuffers {
                     frame_area: &mut self.up_frame_area,
-                    fdu_buf: &mut self.up_fdu_buf,
                     reassembly_area: &mut self.up_reassembly_area,
                 };
                 self.uplink.accept(now, unit, &mut buffers, sink);

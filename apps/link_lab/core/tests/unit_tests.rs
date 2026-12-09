@@ -18,31 +18,33 @@
 use core::net::Ipv4Addr;
 use core::num::NonZeroU16;
 
-use aldis::aos::fhec as aos_fhec;
-use aldis::core::ErrorKind;
-use aldis::core::crc::crc16;
-use aldis::core::ids::FrameSeqNum;
-use aldis::core::security::SecurityLayout;
-use aldis::tc::{
-    ControlCommand, FrameData, FrameFields, FrameType, MapConfig, PhysicalChannelConfig,
-    SegmentHeader, SegmentHeaderUse, SequenceFlags, TcMapId, TcSpacecraftId, TcVcId, VcConfig,
-    VcTable, encode,
-};
-use aldis::tm::{McFrameCount, TmFrame, TmPhysicalChannelConfig, VcFrameCount};
-use aldis::uslp::{
-    FrameKind as UslpFrameKind, MapConfig as UslpMapConfig, OcfUse,
-    PhysicalChannelConfig as UslpPhysicalChannelConfig, SourceOrDestination, TfdfHeader, TfdzRule,
-    TransferFrameType, Upid, UslpMapId, UslpSpacecraftId, UslpVcId, VcConfig as UslpVcConfig,
-    VcParams, VcTable as UslpVcTable, VcfCountLen,
-};
 use link_lab_core::{
     APP_DOWNLINK_REFUSED, APP_FARM1_STATE, APP_FARM1_UNLOCK, APP_FRAME_DISCARDED,
     APP_FRAME_REJECTED, APP_GAP_DISCARD, APP_PACKET_REJECTED, APP_SEQUENCE_VIOLATION,
     APP_UNKNOWN_MAP, ApidRoute, DataVc, DownlinkSink, DownlinkState, Level, Link, LinkConfig,
     LinkMode, MAX_APID_ROUTES, MAX_REASSEMBLY_AREA_LEN, MAX_UPLINK_FRAME_LEN,
-    MIN_COMMAND_PACKET_LEN, RealtimeConfig, TC_FDU_BUF_LEN, TC_FRAME_AREA_LEN, TM_FRAME_LEN,
-    USLP_MAX_FRAME_LEN, USLP_MAX_PACKET_LEN, UplinkBuffers, UplinkMode, UplinkSink, UplinkState,
-    Variant, is_valid_command_packet,
+    MIN_COMMAND_PACKET_LEN, RealtimeConfig, TC_FRAME_AREA_LEN, TM_FRAME_LEN, USLP_MAX_FRAME_LEN,
+    USLP_MAX_PACKET_LEN, UplinkBuffers, UplinkMode, UplinkSink, UplinkState, Variant,
+    is_valid_command_packet,
+};
+use metal_ccsds::aos::fhec as aos_fhec;
+use metal_ccsds::core::ErrorKind;
+use metal_ccsds::core::crc::crc16;
+use metal_ccsds::core::ids::FrameSeqNum;
+use metal_ccsds::core::security::SecurityLayout;
+use metal_ccsds::tc::{
+    ControlCommand, FrameData, FrameFields, FrameType, MapConfig, PhysicalChannelConfig,
+    SegmentHeader, SegmentHeaderUse, SequenceFlags, TcMapId, TcSpacecraftId, TcVcId, VcConfig,
+    VcTable, encode,
+};
+use metal_ccsds::tm::{
+    McFrameCount, PhysicalChannelConfig as TmPhysicalChannelConfig, TmFrame, VcFrameCount,
+};
+use metal_ccsds::uslp::{
+    FrameKind as UslpFrameKind, MapConfig as UslpMapConfig, OcfUse,
+    PhysicalChannelConfig as UslpPhysicalChannelConfig, SourceOrDestination, TfdfHeader, TfdzRule,
+    TransferFrameType, Upid, UslpMapId, UslpSpacecraftId, UslpVcId, VcConfig as UslpVcConfig,
+    VcParams, VcTable as UslpVcTable, VcfCountLen,
 };
 use refapp_scenario::Instant;
 use refapp_scenario::generated::{SPACECRAFT_ID, aos, apid, tc, tm, uslp_up};
@@ -148,7 +150,7 @@ fn build_tc_frame(
         user_data: packet,
     };
     let mut out = vec![0_u8; usize::from(tc::MAX_FRAME_LENGTH)];
-    let len = encode(table, fields, data, &mut out).expect("encode tc frame");
+    let len = encode(table, fields, data, out.as_mut_slice()).expect("encode tc frame");
     out.truncate(len);
     out
 }
@@ -164,7 +166,7 @@ fn build_tc_unlock(table: &VcTable<1, 2>) -> Vec<u8> {
     };
     let data = FrameData::Control(ControlCommand::Unlock);
     let mut out = vec![0_u8; usize::from(tc::MAX_FRAME_LENGTH)];
-    let len = encode(table, fields, data, &mut out).expect("encode tc unlock");
+    let len = encode(table, fields, data, out.as_mut_slice()).expect("encode tc unlock");
     out.truncate(len);
     out
 }
@@ -309,7 +311,7 @@ fn test_frames_level_uplink_type_bd_and_faults() {
     // Frame with unknown MAP: flip MAP bits in segment header (byte 5) to 15 (unmapped)
     let mut bad_map_frame = frame;
     bad_map_frame[5] = (bad_map_frame[5] & 0xC0) | 15;
-    aldis::core::crc::write_fecf(&mut bad_map_frame).expect("write fecf");
+    metal_ccsds::core::crc::write_fecf(&mut bad_map_frame).expect("write fecf");
     link.accept_unit(t0, &bad_map_frame, &mut up_sink);
     assert_eq!(up_sink.packets.len(), 1);
     assert_eq!(up_sink.events.len(), 2);
@@ -326,7 +328,6 @@ fn test_frames_mode_rejects_type_ad_and_bc_without_stepping_farm() {
     let t0 = Instant::from_micros(0);
     let mut up_sink = TestUplinkSink::default();
     let mut frame_area = [0_u8; MAX_UPLINK_FRAME_LEN];
-    let mut fdu_buf = [0_u8; TC_FDU_BUF_LEN];
     let mut reassembly_area = [0_u8; MAX_REASSEMBLY_AREA_LEN];
 
     let initial_clcw = uplink.clcw();
@@ -337,7 +338,6 @@ fn test_frames_mode_rejects_type_ad_and_bc_without_stepping_farm() {
     {
         let mut buffers = UplinkBuffers {
             frame_area: &mut frame_area,
-            fdu_buf: &mut fdu_buf,
             reassembly_area: &mut reassembly_area,
         };
         uplink.accept(t0, &sequence_frame, &mut buffers, &mut up_sink);
@@ -357,7 +357,6 @@ fn test_frames_mode_rejects_type_ad_and_bc_without_stepping_farm() {
     {
         let mut buffers = UplinkBuffers {
             frame_area: &mut frame_area,
-            fdu_buf: &mut fdu_buf,
             reassembly_area: &mut reassembly_area,
         };
         uplink.accept(t0, &unlock_ctrl, &mut buffers, &mut up_sink);
@@ -383,7 +382,6 @@ fn test_frames_mode_rejects_type_ad_and_bc_without_stepping_farm() {
     {
         let mut buffers = UplinkBuffers {
             frame_area: &mut frame_area,
-            fdu_buf: &mut fdu_buf,
             reassembly_area: &mut reassembly_area,
         };
         uplink.accept(t0, &bypass_frame, &mut buffers, &mut up_sink);
@@ -844,7 +842,7 @@ fn build_uslp_up_frame(
     let scid = UslpSpacecraftId::new(SPACECRAFT_ID).expect("valid uslp scid");
     let vc = UslpVcId::new(uslp_up::VCID).expect("valid uslp vc");
     let map = UslpMapId::new(uslp_up::MAP_ID).expect("valid uslp map");
-    let fields = aldis::uslp::FrameFields {
+    let fields = metal_ccsds::uslp::FrameFields {
         spacecraft_id: scid,
         source_or_destination: SourceOrDestination::Destination,
         vc_id: vc,
@@ -852,13 +850,14 @@ fn build_uslp_up_frame(
         kind,
         vcf_count,
     };
-    let content = aldis::uslp::FrameContent {
+    let content = metal_ccsds::uslp::FrameContent {
         tfdf: TfdfHeader { rule, upid },
         insert_zone: &[],
         ocf: None,
     };
     let mut out = vec![0_u8; USLP_MAX_FRAME_LEN];
-    let len = aldis::uslp::encode(table, fields, content, tfdz, &mut out).expect("encode uslp");
+    let len = metal_ccsds::uslp::encode(table, fields, content, tfdz, out.as_mut_slice())
+        .expect("encode uslp");
     out.truncate(len);
     out
 }

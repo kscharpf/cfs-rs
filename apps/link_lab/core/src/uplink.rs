@@ -1,34 +1,30 @@
 //! Uplink state machine and frame reception for TC and USLP.
 
-use aldis::cop1::farm1::{
-    Farm1, Farm1Config, Farm1Frame, Farm1Input, Farm1Notify, Farm1Output, Farm1Window,
+use metal_ccsds::cop1::farm1::{
+    Farm1, Farm1Config, Farm1Input, Farm1Notify, Farm1Output, Farm1Window,
 };
-use aldis::cop1::farm1_table::{Farm1Event, Farm1State};
-use aldis::core::ids::{FrameSeqNum, VcId};
-use aldis::core::security::{NoSecurity, SecurityLayout};
-use aldis::core::time::Instant as CoreInstant;
-use aldis::core::{DecodeMode, Error, ErrorKind, Result, SecuritySlices};
-use aldis::link::protocol::{Tc, Uslp};
-use aldis::link::reassembler::{
-    FduIn, MapReassembler, MapReassemblerConfig, ReassemblerInput, ReassemblerMap,
-    ReassemblerOutput, ReassemblyEvent, TcReassemblerParams, UslpFdu,
+use metal_ccsds::cop1::farm1_table::{Farm1Event, Farm1State};
+use metal_ccsds::core::engine::OutRange;
+use metal_ccsds::core::ids::{FrameSeqNum, VcId};
+use metal_ccsds::core::security::SecurityLayout;
+use metal_ccsds::core::{Error, ErrorKind, Result};
+use metal_ccsds::link::reassembler::{
+    FduIn, MapReassembler, MapReassemblerConfig, PacketRun, ReassemblerMap, ReassemblerOutput,
+    ReassemblyEvent, TcReassemblerParams,
 };
-use aldis::link::receiver::{
-    CallerDiscardReason, DeliveryService, DiscardReason, FrameReceiver, FrameReceiverConfig,
-    MapSet, ReceiveProtocol, ReceiverInput, ReceiverOutput, TcChannel, TcVc, UslpChannel, UslpVc,
-    VcEntry,
+use metal_ccsds::link::receiver::{
+    CallerDiscardReason, CopInEffect, DeliveryService, DiscardReason, FrameReceiver,
+    FrameReceiverConfig, PlainFrame, ReceiverOutput,
 };
-use aldis::spp::SpacePacket;
-use aldis::tc::{
-    Clcw, ClcwStatus, ControlCommand, FrameType, MapConfig, PhysicalChannelConfig, Reason,
-    SegmentHeader, SegmentHeaderUse, TcMapId, TcSpacecraftId, TcVcId, VcConfig, VcTable,
-    check_frame,
+use metal_ccsds::tc::{
+    Clcw, ClcwStatus, FrameType, MapConfig, PhysicalChannelConfig, Reason, SegmentHeaderUse,
+    TcMapId, TcSpacecraftId, TcVcId, VcConfig, VcTable, check_frame,
 };
-use aldis::uslp::{
-    FrameKind, MapConfig as UslpMapConfig, OcfUse,
-    PhysicalChannelConfig as UslpPhysicalChannelConfig, Reason as UslpReason, TfdfHeader, TfdzRule,
-    TransferFrameType, Upid, UslpMapId, UslpSpacecraftId, UslpVcId, VcConfig as UslpVcConfig,
-    VcParams, VcTable as UslpVcTable, VcfCountLen, check_frame as check_uslp_frame,
+use metal_ccsds::uslp::{
+    MapConfig as UslpMapConfig, OcfUse, PhysicalChannelConfig as UslpPhysicalChannelConfig,
+    Reason as UslpReason, TransferFrameType, UslpMapId, UslpSpacecraftId, UslpVcId,
+    VcConfig as UslpVcConfig, VcParams, VcTable as UslpVcTable, VcfCountLen,
+    check_frame as check_uslp_frame,
 };
 use refapp_scenario::generated::{cop1, tc, uslp_up};
 use refapp_scenario::{Instant, Variant};
@@ -56,9 +52,6 @@ pub const TC_MAX_PACKET_LEN: usize = TC_ASSEMBLY_LEN;
 /// Output area for TC segment reassembly: held SDU plus frame data.
 pub const TC_REASSEMBLY_AREA_LEN: usize = TC_ASSEMBLY_LEN.saturating_add(TC_FRAME_AREA_LEN);
 
-/// Buffer capacity for prepending the 1-octet TC segment header onto an FDU.
-pub const TC_FDU_BUF_LEN: usize = TC_FRAME_AREA_LEN;
-
 /// Maximum USLP uplink transfer frame length in octets (§4.3.3, APP-182).
 pub const USLP_MAX_FRAME_LEN: usize = 512;
 
@@ -81,7 +74,6 @@ const _: () = {
     assert!(USLP_MAX_FRAME_LEN == uslp_up::MAX_FRAME_LENGTH as usize);
     assert!(USLP_MAX_PACKET_LEN == uslp_up::MAX_PACKET_LENGTH as usize);
     assert!(MAX_UPLINK_FRAME_LEN == 512);
-    assert!(TC_FDU_BUF_LEN == 128);
     assert!(MAX_REASSEMBLY_AREA_LEN == 1024);
     assert!(!uslp_up::OCF_ALLOWED);
     assert!(uslp_up::VCF_COUNT_LENGTH_SEQUENCE == 1);
@@ -94,8 +86,6 @@ const _: () = {
 pub struct UplinkBuffers<'a> {
     /// Area for frame receiver and FARM-1 output.
     pub frame_area: &'a mut [u8; MAX_UPLINK_FRAME_LEN],
-    /// Buffer for reassembling a TC FDU with its 1-octet segment header.
-    pub fdu_buf: &'a mut [u8; TC_FDU_BUF_LEN],
     /// Assembly area for reassembler output.
     pub reassembly_area: &'a mut [u8; MAX_REASSEMBLY_AREA_LEN],
 }
@@ -236,8 +226,7 @@ pub(crate) fn validate_uslp_uplink_config(
     {
         return Err(Error::new(ErrorKind::InvalidConfig));
     }
-    let _ =
-        MapReassemblerConfig::<Uslp, 1>::new((), &[ReassemblerMap::packets(vc, map, max_pkt)?])?;
+    let _ = MapReassemblerConfig::<1>::uslp(&[ReassemblerMap::packets(vc, map.get(), max_pkt)?])?;
     Ok(())
 }
 
@@ -247,25 +236,21 @@ struct TcUplink {
     mode: UplinkMode,
     table: VcTable<1, 2>,
     vc: TcVcId,
-    receiver: FrameReceiver<Tc, 1>,
+    receiver: FrameReceiver<1>,
     farm: Farm1,
-    reassembler: MapReassembler<Tc, 2, TC_ASSEMBLY_LEN>,
-    reassembler_config: MapReassemblerConfig<Tc, 2>,
+    reassembler: MapReassembler<2, TC_ASSEMBLY_LEN>,
     delivery: DeliveryBuffer,
 }
 
 impl TcUplink {
     fn new(config: &LinkConfig, mode: UplinkMode) -> Result<Self> {
         let bad = Error::new(ErrorKind::InvalidConfig);
-        let (physical, vc, table) = build_tc_vc_table(
+        let (_, vc, table) = build_tc_vc_table(
             config.spacecraft_id,
             config.tc_max_frame_length,
             config.tc_fecf,
         )?;
-        let receiver = FrameReceiver::new(FrameReceiverConfig::new(
-            TcChannel::new(physical),
-            &[VcEntry::new(vc, TcVc::SERVED)],
-        )?);
+        let receiver = FrameReceiver::new(FrameReceiverConfig::from_tc_table(&table)?);
         let farm = Farm1::new(
             Farm1Config {
                 vc_id: vc,
@@ -275,8 +260,8 @@ impl TcUplink {
             FrameSeqNum::new(config.farm_initial_vr),
         );
         let max_packet = usize::from(tc::MAX_PACKET_LENGTH);
-        let packets = |map_id: TcMapId| ReassemblerMap::packets(vc, map_id, max_packet);
-        let reassembler_config = MapReassemblerConfig::new(
+        let packets = |map_id: TcMapId| ReassemblerMap::packets(vc, map_id.get(), max_packet);
+        let reassembler_config = MapReassemblerConfig::tc(
             TcReassemblerParams::with_segment_header(),
             &[
                 packets(TcMapId::from_const::<{ tc::MAP_COMMANDS }>())?,
@@ -291,7 +276,6 @@ impl TcUplink {
             receiver,
             farm,
             reassembler,
-            reassembler_config,
             delivery: DeliveryBuffer::empty(),
         })
     }
@@ -306,46 +290,45 @@ impl TcUplink {
 
     fn accept(
         &mut self,
-        now: Instant,
+        _now: Instant,
         octets: &[u8],
         buffers: &mut UplinkBuffers<'_>,
         sink: &mut dyn UplinkSink,
     ) {
-        let core_now = CoreInstant::from_micros(now.as_micros());
-        let validated = match check_frame(octets, &self.table, DecodeMode::Strict) {
-            Ok(val) => val.into_view(),
+        let plain_checked = match check_frame(octets, &self.table) {
+            Ok(val) => match val.into_plain_unsecured() {
+                Ok(p) => p,
+                Err(e) => return self.reject_frame(false, e.kind(), sink),
+            },
             Err(rejection) => {
                 let fecf = rejection.reason() == Reason::FecfMismatch;
-                self.reject_frame(core_now, fecf, rejection.error().kind(), sink);
+                self.reject_frame(fecf, rejection.error().kind(), sink);
                 return;
             }
         };
-        let plain = match validated.into_frame().into_plain(NoSecurity) {
-            Ok(p) => p,
-            Err(e) => return self.reject_frame(core_now, false, e.kind(), sink),
-        };
+        let frame_type = plain_checked.frame_type();
+        let input = Farm1Input::from_tc(&plain_checked, self.delivery.has_room());
         match self
             .receiver
-            .step(ReceiverInput::Frame(plain), buffers.frame_area)
+            .receive(PlainFrame::Tc(plain_checked.into()), buffers.frame_area)
         {
             Ok(actions) => {
                 if !receiver_accepts(actions.iter(), sink) {
                     return;
                 }
             }
-            Err(e) => return self.reject_frame(core_now, false, e.kind(), sink),
+            Err(e) => return self.reject_frame(false, e.kind(), sink),
         }
-        if self.mode == UplinkMode::Frames && validated.frame_type() != FrameType::Bd {
+        if self.mode == UplinkMode::Frames && frame_type != FrameType::Bd {
             sink.event(
                 APP_FRAME_REJECTED,
                 &[u64::from(ErrorKind::InvalidField.code())],
             );
             return;
         }
-        let input = Farm1Input::from_tc(&validated, self.delivery.has_room());
-        let (farm, actions) = match self.farm.step(input, core_now, buffers.frame_area) {
+        let (farm, actions) = match self.farm.step(input, buffers.frame_area) {
             Ok(stepped) => stepped,
-            Err(e) => return self.reject_frame(core_now, false, e.kind(), sink),
+            Err(e) => return self.reject_frame(false, e.kind(), sink),
         };
         self.farm = farm;
         let outcome = collect_farm_actions(actions.iter());
@@ -354,15 +337,12 @@ impl TcUplink {
         }
         if outcome.unlocked && self.mode == UplinkMode::Cop1 {
             sink.event(APP_FARM1_UNLOCK, &[]);
-            self.purge(sink);
+            self.purge();
         }
         if let Some(range) = outcome.fdu {
             self.delivery.take();
-            let header = validated.segment_header();
             self.reassemble(
-                header,
                 range.slice(buffers.frame_area),
-                buffers.fdu_buf,
                 buffers.reassembly_area,
                 sink,
             );
@@ -375,32 +355,18 @@ impl TcUplink {
         }
     }
 
-    fn purge(&mut self, sink: &mut dyn UplinkSink) {
+    fn purge(&mut self) {
         self.delivery.reset();
-        let mut none = [0_u8; 0];
-        let input = ReassemblerInput::Reconfigure(self.reassembler_config);
-        if let Err(e) = self.reassembler.step(input, &mut none) {
-            sink.event(APP_PACKET_REJECTED, &[u64::from(e.kind().code())]);
-        }
+        let _ = self.reassembler.reset();
     }
 
-    fn reject_frame(
-        &mut self,
-        now: CoreInstant,
-        fecf: bool,
-        mut kind: ErrorKind,
-        sink: &mut dyn UplinkSink,
-    ) {
-        let mut none = [0_u8; 0];
-        if fecf
-            && let Err(e) = self.receiver.step(
-                ReceiverInput::CallerDiscard(CallerDiscardReason::CrcMismatch),
-                &mut none,
-            )
-        {
-            kind = e.kind();
+    fn reject_frame(&mut self, fecf: bool, mut kind: ErrorKind, sink: &mut dyn UplinkSink) {
+        if fecf {
+            self.receiver
+                .caller_discard(CallerDiscardReason::CrcMismatch);
         }
-        match self.farm.step(Farm1Input::InvalidFrame, now, &mut none) {
+        let mut none = [0_u8; 0];
+        match self.farm.step(Farm1Input::InvalidFrame, &mut none) {
             Ok((farm, _)) => self.farm = farm,
             Err(e) => kind = e.kind(),
         }
@@ -409,35 +375,24 @@ impl TcUplink {
 
     fn reassemble(
         &mut self,
-        header: Option<SegmentHeader>,
-        user_data: Option<&[u8]>,
-        fdu_buf: &mut [u8; TC_FDU_BUF_LEN],
+        fdu: Option<&[u8]>,
         reassembly_area: &mut [u8; MAX_REASSEMBLY_AREA_LEN],
         sink: &mut dyn UplinkSink,
     ) {
-        let filled = header.zip(user_data).and_then(|(hdr, user)| {
-            let len = user.len().checked_add(1)?;
-            let dst = fdu_buf.get_mut(..len)?;
-            let (first, rest) = dst.split_first_mut()?;
-            *first = hdr.octet();
-            for (d, s) in rest.iter_mut().zip(user) {
-                *d = *s;
-            }
-            Some(len)
-        });
-        let Some(data) = filled.and_then(|len| fdu_buf.get(..len)) else {
+        let Some(data) = fdu else {
             sink.event(
                 APP_PACKET_REJECTED,
                 &[u64::from(ErrorKind::InternalError.code())],
             );
             return;
         };
-        let input = ReassemblerInput::Fdu(FduIn {
+        let input = FduIn {
             vc: self.vc,
-            meta: (),
+            map: 0,
+            gap: false,
             data,
-        });
-        let actions = match self.reassembler.step(input, reassembly_area) {
+        };
+        let actions = match self.reassembler.push(input, reassembly_area) {
             Ok(acts) => acts,
             Err(e) => {
                 sink.event(APP_PACKET_REJECTED, &[u64::from(e.kind().code())]);
@@ -448,15 +403,13 @@ impl TcUplink {
             match action {
                 ReassemblerOutput::Event { event, map, .. } => {
                     if let Some(code) = reassembly_event_code(*event, None) {
-                        sink.event(code, &[u64::from(map.get())]);
+                        sink.event(code, &[u64::from(*map)]);
                     }
                 }
                 ReassemblerOutput::Packets { run, count, .. } => {
-                    deliver_run(run.slice(reassembly_area), *count, sink);
+                    deliver_run(*run, reassembly_area, *count, sink);
                 }
-                ReassemblerOutput::Sdu { .. }
-                | ReassemblerOutput::StreamData { .. }
-                | ReassemblerOutput::Discarded { .. } => {}
+                ReassemblerOutput::Sdu { .. } | ReassemblerOutput::StreamData { .. } => {}
             }
         }
     }
@@ -467,10 +420,9 @@ impl TcUplink {
 struct UslpUplink {
     table: UslpVcTable<1, 1>,
     vc: VcId<6>,
-    receiver: FrameReceiver<Uslp, 1>,
+    receiver: FrameReceiver<1>,
     farm: Farm1,
-    reassembler: MapReassembler<Uslp, 1, USLP_MAX_PACKET_LEN>,
-    reassembler_config: MapReassemblerConfig<Uslp, 1>,
+    reassembler: MapReassembler<1, USLP_MAX_PACKET_LEN>,
     delivery: DeliveryBuffer,
 }
 
@@ -483,27 +435,27 @@ impl UslpUplink {
             config.uslp_up_max_packet_length,
             config.uslp_up_fecf,
         )?;
-        let (physical, vc, map, table) = build_uslp_vc_table(
+        let (_, vc, map, table) = build_uslp_vc_table(
             config.spacecraft_id,
             config.uslp_up_max_frame_length,
             config.uslp_up_fecf,
         )?;
         let max_pkt = usize::from(config.uslp_up_max_packet_length);
-        let vc_params = UslpVc::new(MapSet::new(&[map]), true, true);
-        let receiver = FrameReceiver::new(FrameReceiverConfig::new(
-            UslpChannel::new(physical, DeliveryService::None)?,
-            &[VcEntry::new(vc, vc_params)],
+        let receiver = FrameReceiver::new(FrameReceiverConfig::from_uslp_table(
+            &table,
+            DeliveryService::None,
+            CopInEffect::Enabled,
         )?);
         let farm = Farm1::new(
             Farm1Config {
-                vc_id: TcVcId::from_const::<{ uslp_up::VCID }>(),
+                vc_id: vc,
                 status: ClcwStatus::new(config.cop1_status_field).ok_or(bad)?,
                 window: Farm1Window::retransmission_allowed(u16::from(config.cop1_w))?,
             },
             FrameSeqNum::new(config.farm_initial_vr),
         );
         let reassembler_config =
-            MapReassemblerConfig::new((), &[ReassemblerMap::packets(vc, map, max_pkt)?])?;
+            MapReassemblerConfig::uslp(&[ReassemblerMap::packets(vc, map.get(), max_pkt)?])?;
         let reassembler = MapReassembler::new(reassembler_config)?;
         Ok(Self {
             table,
@@ -511,7 +463,6 @@ impl UslpUplink {
             receiver,
             farm,
             reassembler,
-            reassembler_config,
             delivery: DeliveryBuffer::empty(),
         })
     }
@@ -522,75 +473,44 @@ impl UslpUplink {
 
     fn accept(
         &mut self,
-        now: Instant,
+        _now: Instant,
         octets: &[u8],
         buffers: &mut UplinkBuffers<'_>,
         sink: &mut dyn UplinkSink,
     ) {
-        let core_now = CoreInstant::from_micros(now.as_micros());
-        let frame = match check_uslp_frame(octets, &self.table, DecodeMode::Strict) {
-            Ok(val) => val.into_view().into_frame(),
+        let plain_checked = match check_uslp_frame(octets, &self.table) {
+            Ok(val) => match val.into_plain_unsecured() {
+                Ok(p) => p,
+                Err(e) => return self.reject_frame(false, e.kind(), sink),
+            },
             Err(rejection) => {
                 let fecf = rejection.reason() == UslpReason::FecfMismatch;
-                self.reject_frame(core_now, fecf, rejection.error().kind(), sink);
+                self.reject_frame(fecf, rejection.error().kind(), sink);
                 return;
             }
         };
-        let Some(full) = frame.full() else {
-            return self.reject_frame(core_now, false, ErrorKind::InvalidField, sink);
+        let input = match Farm1Input::from_uslp(&plain_checked, self.delivery.has_room()) {
+            Ok(input) => input,
+            Err(e) => return self.reject_frame(false, e.kind(), sink),
         };
-        let Some(tfdf) = full.octets().get(full.layout().data()) else {
-            return self.reject_frame(core_now, false, ErrorKind::InternalError, sink);
+        let Some(full) = plain_checked.full() else {
+            return self.reject_frame(false, ErrorKind::InvalidField, sink);
         };
-        // Manual Farm1Frame construction (tracking kscharpf/aldis#718).
-        let farm_frame = match full.kind() {
-            FrameKind::SequenceControlled => {
-                let Ok(seq) = u8::try_from(full.vcf_count().value()) else {
-                    return self.reject_frame(core_now, false, ErrorKind::InternalError, sink);
-                };
-                Farm1Frame::Ad {
-                    sequence_number: FrameSeqNum::new(seq),
-                    data: tfdf,
-                }
-            }
-            FrameKind::Expedited => Farm1Frame::Bd { data: tfdf },
-            FrameKind::ProtocolControl => {
-                let Some(cmd) = parse_uslp_control_command(full.tfdf_header(), full.tfdz()) else {
-                    return self.reject_frame(core_now, false, ErrorKind::ReservedValue, sink);
-                };
-                Farm1Frame::Bc { command: Some(cmd) }
-            }
-        };
-        let Some(vc_id) = TcVcId::new(full.header().vc_id().get()) else {
-            return self.reject_frame(core_now, false, ErrorKind::InternalError, sink);
-        };
-        let info = UslpFdu {
-            map: full.header().map_id(),
-            gap: false,
-        };
-        let plain = match frame.into_plain(NoSecurity) {
-            Ok(p) => p,
-            Err(e) => return self.reject_frame(core_now, false, e.kind(), sink),
-        };
+        let map = full.header().map_id().get();
         match self
             .receiver
-            .step(ReceiverInput::Frame(plain), buffers.frame_area)
+            .receive(PlainFrame::Uslp(plain_checked.into()), buffers.frame_area)
         {
             Ok(actions) => {
                 if !receiver_accepts(actions.iter(), sink) {
                     return;
                 }
             }
-            Err(e) => return self.reject_frame(core_now, false, e.kind(), sink),
+            Err(e) => return self.reject_frame(false, e.kind(), sink),
         }
-        let input = Farm1Input::Frame {
-            vc_id,
-            frame: farm_frame,
-            buffer_available: self.delivery.has_room(),
-        };
-        let (farm, actions) = match self.farm.step(input, core_now, buffers.frame_area) {
+        let (farm, actions) = match self.farm.step(input, buffers.frame_area) {
             Ok(stepped) => stepped,
-            Err(e) => return self.reject_frame(core_now, false, e.kind(), sink),
+            Err(e) => return self.reject_frame(false, e.kind(), sink),
         };
         self.farm = farm;
         let outcome = collect_farm_actions(actions.iter());
@@ -599,12 +519,12 @@ impl UslpUplink {
         }
         if outcome.unlocked {
             sink.event(APP_FARM1_UNLOCK, &[]);
-            self.purge(sink);
+            self.purge();
         }
         if let Some(range) = outcome.fdu {
             self.delivery.take();
             self.reassemble(
-                info,
+                map,
                 range.slice(buffers.frame_area),
                 buffers.reassembly_area,
                 sink,
@@ -616,32 +536,18 @@ impl UslpUplink {
         }
     }
 
-    fn purge(&mut self, sink: &mut dyn UplinkSink) {
+    fn purge(&mut self) {
         self.delivery.reset();
-        let mut none = [0_u8; 0];
-        let input = ReassemblerInput::Reconfigure(self.reassembler_config);
-        if let Err(e) = self.reassembler.step(input, &mut none) {
-            sink.event(APP_PACKET_REJECTED, &[u64::from(e.kind().code())]);
-        }
+        let _ = self.reassembler.reset();
     }
 
-    fn reject_frame(
-        &mut self,
-        now: CoreInstant,
-        fecf: bool,
-        mut kind: ErrorKind,
-        sink: &mut dyn UplinkSink,
-    ) {
-        let mut none = [0_u8; 0];
-        if fecf
-            && let Err(e) = self.receiver.step(
-                ReceiverInput::CallerDiscard(CallerDiscardReason::CrcMismatch),
-                &mut none,
-            )
-        {
-            kind = e.kind();
+    fn reject_frame(&mut self, fecf: bool, mut kind: ErrorKind, sink: &mut dyn UplinkSink) {
+        if fecf {
+            self.receiver
+                .caller_discard(CallerDiscardReason::CrcMismatch);
         }
-        match self.farm.step(Farm1Input::InvalidFrame, now, &mut none) {
+        let mut none = [0_u8; 0];
+        match self.farm.step(Farm1Input::InvalidFrame, &mut none) {
             Ok((farm, _)) => self.farm = farm,
             Err(e) => kind = e.kind(),
         }
@@ -650,7 +556,7 @@ impl UslpUplink {
 
     fn reassemble(
         &mut self,
-        info: UslpFdu,
+        map: u8,
         tfdf: Option<&[u8]>,
         reassembly_area: &mut [u8; MAX_REASSEMBLY_AREA_LEN],
         sink: &mut dyn UplinkSink,
@@ -662,12 +568,13 @@ impl UslpUplink {
             );
             return;
         };
-        let input = ReassemblerInput::Fdu(FduIn {
+        let input = FduIn {
             vc: self.vc,
-            meta: info,
+            map,
+            gap: false,
             data,
-        });
-        let actions = match self.reassembler.step(input, reassembly_area) {
+        };
+        let actions = match self.reassembler.push(input, reassembly_area) {
             Ok(acts) => acts,
             Err(e) => {
                 sink.event(APP_PACKET_REJECTED, &[u64::from(e.kind().code())]);
@@ -678,26 +585,15 @@ impl UslpUplink {
             match action {
                 ReassemblerOutput::Event { event, map, .. } => {
                     if let Some(code) = reassembly_event_code(*event, Some(APP_GAP_DISCARD)) {
-                        sink.event(code, &[u64::from(map.get())]);
+                        sink.event(code, &[u64::from(*map)]);
                     }
                 }
                 ReassemblerOutput::Packets { run, count, .. } => {
-                    deliver_run(run.slice(reassembly_area), *count, sink);
+                    deliver_run(*run, reassembly_area, *count, sink);
                 }
-                ReassemblerOutput::Sdu { .. }
-                | ReassemblerOutput::StreamData { .. }
-                | ReassemblerOutput::Discarded { .. } => {}
+                ReassemblerOutput::Sdu { .. } | ReassemblerOutput::StreamData { .. } => {}
             }
         }
-    }
-}
-
-/// Parses a COP-1 Control Command from a USLP Type-BC frame's TFDF header and TFDZ.
-fn parse_uslp_control_command(header: TfdfHeader, tfdz: &[u8]) -> Option<ControlCommand> {
-    if header.upid == Upid::Cop1ControlCommands && header.rule == TfdzRule::NoSegmentation {
-        ControlCommand::parse(tfdz)
-    } else {
-        None
     }
 }
 
@@ -783,7 +679,7 @@ impl UplinkState {
 }
 
 struct FarmOutcome {
-    fdu: Option<aldis::core::engine::OutRange>,
+    fdu: Option<OutRange>,
     discarded: Option<Farm1Event>,
     unlocked: bool,
     new_state: Option<Farm1State>,
@@ -818,28 +714,29 @@ const fn reassembly_event_code(event: ReassemblyEvent, gap_discard: Option<u16>)
     }
 }
 
-fn deliver_run(run: Option<&[u8]>, count: usize, sink: &mut dyn UplinkSink) {
-    let mut rest = run.unwrap_or_default();
+fn deliver_run(run: OutRange, area: &[u8], count: usize, sink: &mut dyn UplinkSink) {
+    let Some(mut packets) = PacketRun::new(run, area) else {
+        sink.event(
+            APP_PACKET_REJECTED,
+            &[u64::from(ErrorKind::InternalError.code())],
+        );
+        return;
+    };
     for _ in 0..count {
-        let split = SpacePacket::peek_length(rest).and_then(|len| {
-            rest.split_at_checked(len)
-                .ok_or(Error::new(ErrorKind::InternalError))
-        });
-        match split {
-            Ok((packet, tail)) => {
-                sink.command_packet(packet);
-                rest = tail;
-            }
-            Err(e) => {
-                sink.event(APP_PACKET_REJECTED, &[u64::from(e.kind().code())]);
-                return;
-            }
+        if let Some(packet) = packets.next() {
+            sink.command_packet(packet);
+        } else {
+            sink.event(
+                APP_PACKET_REJECTED,
+                &[u64::from(ErrorKind::InternalError.code())],
+            );
+            return;
         }
     }
 }
 
-fn receiver_accepts<'a, P: ReceiveProtocol + 'a>(
-    actions: impl Iterator<Item = &'a ReceiverOutput<P>>,
+fn receiver_accepts<'a>(
+    actions: impl Iterator<Item = &'a ReceiverOutput>,
     sink: &mut dyn UplinkSink,
 ) -> bool {
     let mut accepted = false;
@@ -856,7 +753,6 @@ fn receiver_accepts<'a, P: ReceiveProtocol + 'a>(
             }
             ReceiverOutput::FrameGap { .. }
             | ReceiverOutput::CountDiscontinuity { .. }
-            | ReceiverOutput::LossFlag
             | ReceiverOutput::Ocf { .. }
             | ReceiverOutput::FshSdu { .. }
             | ReceiverOutput::InsertSdu { .. } => {}

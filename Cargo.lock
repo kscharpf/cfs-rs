@@ -3,106 +3,89 @@
 version = 4
 
 [[package]]
-name = "aldis"
-version = "0.8.0"
-source = "git+https://github.com/kscharpf/aldis.git?tag=v0.8.0-a4#c7889201b78efce378e2d77965588255a78ec57a"
+name = "ccsds-aos"
+version = "0.10.0"
+source = "git+https://github.com/kscharpf/metal-ccsds.git?tag=v0.10.0#2e229df7e017cd8d15dd6f213b1f39b8191b08f0"
 dependencies = [
- "aldis-aos",
- "aldis-cop1",
- "aldis-core",
- "aldis-epp",
- "aldis-link",
- "aldis-spp",
- "aldis-tc",
- "aldis-time",
- "aldis-tm",
- "aldis-uslp",
+ "ccsds-core",
 ]
 
 [[package]]
-name = "aldis-aos"
-version = "0.8.0"
-source = "git+https://github.com/kscharpf/aldis.git?tag=v0.8.0-a4#c7889201b78efce378e2d77965588255a78ec57a"
+name = "ccsds-cop1"
+version = "0.10.0"
+source = "git+https://github.com/kscharpf/metal-ccsds.git?tag=v0.10.0#2e229df7e017cd8d15dd6f213b1f39b8191b08f0"
 dependencies = [
- "aldis-core",
+ "ccsds-core",
+ "ccsds-tc",
+ "ccsds-uslp",
 ]
 
 [[package]]
-name = "aldis-cop1"
-version = "0.8.0"
-source = "git+https://github.com/kscharpf/aldis.git?tag=v0.8.0-a4#c7889201b78efce378e2d77965588255a78ec57a"
+name = "ccsds-core"
+version = "0.10.0"
+source = "git+https://github.com/kscharpf/metal-ccsds.git?tag=v0.10.0#2e229df7e017cd8d15dd6f213b1f39b8191b08f0"
+
+[[package]]
+name = "ccsds-epp"
+version = "0.10.0"
+source = "git+https://github.com/kscharpf/metal-ccsds.git?tag=v0.10.0#2e229df7e017cd8d15dd6f213b1f39b8191b08f0"
 dependencies = [
- "aldis-core",
- "aldis-tc",
- "aldis-uslp",
+ "ccsds-core",
 ]
 
 [[package]]
-name = "aldis-core"
-version = "0.8.0"
-source = "git+https://github.com/kscharpf/aldis.git?tag=v0.8.0-a4#c7889201b78efce378e2d77965588255a78ec57a"
-
-[[package]]
-name = "aldis-epp"
-version = "0.8.0"
-source = "git+https://github.com/kscharpf/aldis.git?tag=v0.8.0-a4#c7889201b78efce378e2d77965588255a78ec57a"
+name = "ccsds-link"
+version = "0.10.0"
+source = "git+https://github.com/kscharpf/metal-ccsds.git?tag=v0.10.0#2e229df7e017cd8d15dd6f213b1f39b8191b08f0"
 dependencies = [
- "aldis-core",
+ "ccsds-aos",
+ "ccsds-core",
+ "ccsds-epp",
+ "ccsds-spp",
+ "ccsds-tc",
+ "ccsds-tm",
+ "ccsds-uslp",
 ]
 
 [[package]]
-name = "aldis-link"
-version = "0.8.0"
-source = "git+https://github.com/kscharpf/aldis.git?tag=v0.8.0-a4#c7889201b78efce378e2d77965588255a78ec57a"
+name = "ccsds-spp"
+version = "0.10.0"
+source = "git+https://github.com/kscharpf/metal-ccsds.git?tag=v0.10.0#2e229df7e017cd8d15dd6f213b1f39b8191b08f0"
 dependencies = [
- "aldis-aos",
- "aldis-core",
- "aldis-epp",
- "aldis-spp",
- "aldis-tc",
- "aldis-tm",
- "aldis-uslp",
+ "ccsds-core",
+ "ccsds-time",
 ]
 
 [[package]]
-name = "aldis-spp"
-version = "0.8.0"
-source = "git+https://github.com/kscharpf/aldis.git?tag=v0.8.0-a4#c7889201b78efce378e2d77965588255a78ec57a"
+name = "ccsds-tc"
+version = "0.10.0"
+source = "git+https://github.com/kscharpf/metal-ccsds.git?tag=v0.10.0#2e229df7e017cd8d15dd6f213b1f39b8191b08f0"
 dependencies = [
- "aldis-core",
- "aldis-time",
+ "ccsds-core",
 ]
 
 [[package]]
-name = "aldis-tc"
-version = "0.8.0"
-source = "git+https://github.com/kscharpf/aldis.git?tag=v0.8.0-a4#c7889201b78efce378e2d77965588255a78ec57a"
+name = "ccsds-time"
+version = "0.10.0"
+source = "git+https://github.com/kscharpf/metal-ccsds.git?tag=v0.10.0#2e229df7e017cd8d15dd6f213b1f39b8191b08f0"
 dependencies = [
- "aldis-core",
+ "ccsds-core",
 ]
 
 [[package]]
-name = "aldis-time"
-version = "0.8.0"
-source = "git+https://github.com/kscharpf/aldis.git?tag=v0.8.0-a4#c7889201b78efce378e2d77965588255a78ec57a"
+name = "ccsds-tm"
+version = "0.10.0"
+source = "git+https://github.com/kscharpf/metal-ccsds.git?tag=v0.10.0#2e229df7e017cd8d15dd6f213b1f39b8191b08f0"
 dependencies = [
- "aldis-core",
+ "ccsds-core",
 ]
 
 [[package]]
-name = "aldis-tm"
-version = "0.8.0"
-source = "git+https://github.com/kscharpf/aldis.git?tag=v0.8.0-a4#c7889201b78efce378e2d77965588255a78ec57a"
+name = "ccsds-uslp"
+version = "0.10.0"
+source = "git+https://github.com/kscharpf/metal-ccsds.git?tag=v0.10.0#2e229df7e017cd8d15dd6f213b1f39b8191b08f0"
 dependencies = [
- "aldis-core",
-]
-
-[[package]]
-name = "aldis-uslp"
-version = "0.8.0"
-source = "git+https://github.com/kscharpf/aldis.git?tag=v0.8.0-a4#c7889201b78efce378e2d77965588255a78ec57a"
-dependencies = [
- "aldis-core",
+ "ccsds-core",
 ]
 
 [[package]]
@@ -131,9 +114,9 @@ version = "0.0.0"
 name = "cmd-lab"
 version = "0.0.0"
 dependencies = [
- "aldis",
  "cfe",
  "cfe-sys",
+ "metal-ccsds",
  "node-glue",
  "refapp-flight",
  "refapp-scenario",
@@ -144,9 +127,9 @@ dependencies = [
 name = "hk-lab"
 version = "0.0.0"
 dependencies = [
- "aldis",
  "cfe",
  "cfe-sys",
+ "metal-ccsds",
  "node-glue",
  "refapp-flight",
  "refapp-scenario",
@@ -174,7 +157,7 @@ dependencies = [
 name = "link-lab-core"
 version = "0.0.0"
 dependencies = [
- "aldis",
+ "metal-ccsds",
  "refapp-scenario",
  "serde_json",
 ]
@@ -184,6 +167,23 @@ name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+
+[[package]]
+name = "metal-ccsds"
+version = "0.10.0"
+source = "git+https://github.com/kscharpf/metal-ccsds.git?tag=v0.10.0#2e229df7e017cd8d15dd6f213b1f39b8191b08f0"
+dependencies = [
+ "ccsds-aos",
+ "ccsds-cop1",
+ "ccsds-core",
+ "ccsds-epp",
+ "ccsds-link",
+ "ccsds-spp",
+ "ccsds-tc",
+ "ccsds-time",
+ "ccsds-tm",
+ "ccsds-uslp",
+]
 
 [[package]]
 name = "node-glue"
@@ -198,9 +198,9 @@ dependencies = [
 name = "pl-lab"
 version = "0.0.0"
 dependencies = [
- "aldis",
  "cfe",
  "cfe-sys",
+ "metal-ccsds",
  "node-glue",
  "refapp-flight",
  "refapp-scenario",
@@ -228,18 +228,18 @@ dependencies = [
 [[package]]
 name = "refapp-flight"
 version = "0.1.0"
-source = "git+https://github.com/kscharpf/aldis.git?tag=v0.8.0-a4#c7889201b78efce378e2d77965588255a78ec57a"
+source = "git+https://github.com/kscharpf/metal-ccsds.git?tag=v0.10.0#2e229df7e017cd8d15dd6f213b1f39b8191b08f0"
 dependencies = [
- "aldis",
+ "metal-ccsds",
  "refapp-scenario",
 ]
 
 [[package]]
 name = "refapp-scenario"
 version = "0.1.0"
-source = "git+https://github.com/kscharpf/aldis.git?tag=v0.8.0-a4#c7889201b78efce378e2d77965588255a78ec57a"
+source = "git+https://github.com/kscharpf/metal-ccsds.git?tag=v0.10.0#2e229df7e017cd8d15dd6f213b1f39b8191b08f0"
 dependencies = [
- "aldis",
+ "metal-ccsds",
 ]
 
 [[package]]

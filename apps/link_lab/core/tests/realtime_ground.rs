@@ -11,19 +11,18 @@
 use std::net::UdpSocket;
 use std::time::{Duration, Instant};
 
-use aldis::core::ids::FrameSeqNum;
-use aldis::core::security::SecurityLayout;
-use aldis::link::common::ValidPvns;
-use aldis::link::extractor::{
-    ExtractorInput, ExtractorOutput, FieldIn, PacketExtractor, PacketExtractorConfig, PacketRun,
+use link_lab_core::{TM_DATA_FIELD_LEN, TM_FRAME_LEN};
+use metal_ccsds::core::ids::FrameSeqNum;
+use metal_ccsds::core::security::SecurityLayout;
+use metal_ccsds::link::common::ValidPvns;
+use metal_ccsds::link::extractor::{
+    ExtractorOutput, FieldIn, PacketExtractor, PacketExtractorConfig, PacketRun,
 };
-use aldis::link::protocol::{Tm, TmParams};
-use aldis::tc::{
+use metal_ccsds::tc::{
     Clcw, FrameData, FrameFields, FrameType, MapConfig, PhysicalChannelConfig, SegmentHeader,
     SegmentHeaderUse, SequenceFlags, TcMapId, TcSpacecraftId, TcVcId, VcConfig, VcTable, encode,
 };
-use aldis::tm::{TmFrame, TmPhysicalChannelConfig};
-use link_lab_core::{TM_DATA_FIELD_LEN, TM_FRAME_LEN};
+use metal_ccsds::tm::{PhysicalChannelConfig as TmPhysicalChannelConfig, TmFrame};
 use refapp_scenario::generated::{SPACECRAFT_ID, tc, tm};
 
 const CFE_ES_CMD_MID: u16 = 0x1806;
@@ -101,7 +100,7 @@ fn encode_tc_frame(table: &VcTable<1, 2>, packet: &[u8]) -> Vec<u8> {
         user_data: packet,
     };
     let mut out = vec![0_u8; usize::from(tc::MAX_FRAME_LENGTH)];
-    let len = encode(table, fields, data, &mut out).expect("encode tc frame");
+    let len = encode(table, fields, data, out.as_mut_slice()).expect("encode tc frame");
     out.truncate(len);
     out
 }
@@ -168,14 +167,10 @@ fn realtime_tm_tc_roundtrip() {
 
     let pc =
         TmPhysicalChannelConfig::new(TM_FRAME_LEN, tm::FECF).expect("valid TM physical config");
-    let ext_cfg = PacketExtractorConfig::<Tm>::new(
-        TmParams,
-        ValidPvns::SPACE,
-        usize::from(tm::MAX_PACKET_LENGTH),
-    )
-    .expect("valid extractor config");
-    let mut extractor = PacketExtractor::<Tm, TM_MAX_PACKET_LEN, TM_DATA_FIELD_LEN>::new(ext_cfg)
-        .expect("create packet extractor");
+    let ext_cfg = PacketExtractorConfig::tm(ValidPvns::SPACE, usize::from(tm::MAX_PACKET_LENGTH))
+        .expect("valid extractor config");
+    let mut extractor =
+        PacketExtractor::<TM_MAX_PACKET_LEN>::new(ext_cfg).expect("create packet extractor");
     let mut area = [0_u8; TM_EXTRACTOR_AREA_LEN];
 
     let mut frame_buf = [0_u8; 512];
@@ -205,12 +200,12 @@ fn realtime_tm_tc_roundtrip() {
 
         if frame.header().vcid.get() == tm::VCID_REALTIME {
             let actions = extractor
-                .step(
-                    ExtractorInput::DataField(FieldIn {
+                .extract(
+                    FieldIn {
                         field: frame.data_field(),
-                        header_pointer: Some(frame.header().first_header_pointer),
+                        header_pointer: Some(frame.header().first_header_pointer.get()),
                         gap: false,
-                    }),
+                    },
                     &mut area,
                 )
                 .expect("extractor step");

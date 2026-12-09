@@ -3,11 +3,11 @@
 #![cfg_attr(not(test), no_std)]
 #![deny(unsafe_code)]
 
-use aldis::core::ErrorKind;
-use aldis::spp::{PacketType, SequenceFlags, SpacePacket};
 use cfe::es::{self, ExitStatus, RunStatus};
 use cfe::evs::{self, EventType};
 use cfe::sb::{MsgId, Pipe, Qos};
+use metal_ccsds::core::ErrorKind;
+use metal_ccsds::spp::{PacketType, SequenceFlags, SpacePacket};
 use node_glue::{
     PipeRecvGuard, RecvAction, send_done, send_record_event, send_sb_msg, send_tlm_packet,
 };

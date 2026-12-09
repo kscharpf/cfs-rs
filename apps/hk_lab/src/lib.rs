@@ -3,10 +3,10 @@
 #![cfg_attr(not(test), no_std)]
 #![deny(unsafe_code)]
 
-use aldis::spp::SequenceFlags;
 use cfe::es::{self, ExitStatus, RunStatus};
 use cfe::evs::{self, EventType};
 use cfe::sb::{MsgId, Pipe, Qos};
+use metal_ccsds::spp::SequenceFlags;
 use node_glue::{PipeRecvGuard, RecvAction, send_done, send_record_event, send_tlm_packet};
 use refapp_flight::event::APP_PACKET_REJECTED;
 use refapp_flight::layout::{PayloadMode, Status, housekeeping};

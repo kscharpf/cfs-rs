@@ -330,13 +330,13 @@ Level `Cop1`. Most of the work is already in WP-4.
 
 - **Panic-freedom and heap checks:** `apps/*/CMakeLists.txt` links each app staticlib with `-Wl,--undefined=<ENTRY>` and `-Wl,--gc-sections` (replacing `--whole-archive`), and `scripts/check-app-symbols.sh` verifies on both `node-stock` and `node-rs` that `link_lab.so`, `step_lab.so`, and `scn_lab.so` export only their entry point and contain zero heap symbols (`malloc`, `calloc`, `realloc`, `free`, `__rust_alloc*`, `alloc::`) and zero panic/unwind symbols (`core::panicking`, `rust_begin_unwind`, `__rust_start_panic`, `panic_fmt`).
 - **Integrator documentation:** [`apps/link_lab/README.md`](../../apps/link_lab/README.md) documents crate boundaries, build/verification targets, mission integration (`node_defs/targets.cmake`, `node_defs/node_msgids.h`, 64 KiB stack & measured stack frames, pipe depth 32 / `fs.mqueue.msg_max`), and the §4.4 Software Bus interface.
-- **Aldis API feedback & WP-4–WP-7 observations:**
-  - [`kscharpf/aldis#588`](https://github.com/kscharpf/aldis/issues/588) (A-1): out-of-process node protocol over TCP and external `core-cpu1` launcher — implemented and consumed.
-  - [`kscharpf/aldis#589`](https://github.com/kscharpf/aldis/issues/589) (A-2): release tag containing `refapp/` and golden traces — resolved; workspace pins tag `v0.8.0-a4` (`c7889201`).
-  - [`kscharpf/aldis#590`](https://github.com/kscharpf/aldis/issues/590) (A-3): `FlightNode` packet-level phase (`handle_delivered`) made public — implemented and consumed by `cmd_lab` / `hk_lab` / `pl_lab`.
-  - [`kscharpf/aldis#591`](https://github.com/kscharpf/aldis/issues/591) (A-4): `SpacePacketHeader` decode made public — open; non-blocking because packets arrive whole and `SpacePacket::decode_exact` suffices.
-  - [`kscharpf/aldis#718`](https://github.com/kscharpf/aldis/issues/718): `Farm1Input::from_uslp` — `link-lab-core` constructs `Farm1Frame` manually from checked USLP frames until provided upstream.
-  - `aldis-link` requires the `epp` feature alongside `spp` (`Cargo.toml` enables `epp`, `aos`, and `uslp` in addition to the L11 feature list).
+- **metal-ccsds (formerly Aldis) API feedback & WP-4–WP-7 observations:**
+  - [`kscharpf/metal-ccsds#588`](https://github.com/kscharpf/metal-ccsds/issues/588) (A-1): out-of-process node protocol over TCP and external `core-cpu1` launcher — implemented and consumed.
+  - [`kscharpf/metal-ccsds#589`](https://github.com/kscharpf/metal-ccsds/issues/589) (A-2): release tag containing `refapp/` and golden traces — resolved; workspace pins tag `v0.10.0` (`2e229df7`).
+  - [`kscharpf/metal-ccsds#590`](https://github.com/kscharpf/metal-ccsds/issues/590) (A-3): `FlightNode` packet-level phase (`handle_delivered`) made public — implemented and consumed by `cmd_lab` / `hk_lab` / `pl_lab`.
+  - [`kscharpf/metal-ccsds#591`](https://github.com/kscharpf/metal-ccsds/issues/591) (A-4): `SpacePacketHeader` decode made public — resolved in `v0.10.0` (`link_lab` continues using `SpacePacket::decode_exact` because packets arrive whole).
+  - [`kscharpf/metal-ccsds#718`](https://github.com/kscharpf/metal-ccsds/issues/718): `Farm1Input::from_uslp` — resolved in `v0.10.0`; `link-lab-core` now uses `Farm1Input::from_uslp` directly.
+  - `ccsds-link` requires the `epp` feature alongside `spp` (`Cargo.toml` enables `epp`, `aos`, and `uslp` in addition to the L11 feature list).
 - **Post-v1 options:** Tracked in [`kscharpf/cfs-rs#27`](https://github.com/kscharpf/cfs-rs/issues/27) (four of five now implemented; see §8).
 
 ## 8. After the first version

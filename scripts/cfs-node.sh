@@ -83,20 +83,20 @@ echo "=== Checking app symbol visibility (stock) ==="
 echo "=== Checking app symbol visibility (rs) ==="
 "$root/scripts/check-app-symbols.sh" "$root/build/node-rs/usr/local/cpu1/cf"
 
-# 5. Fetch Aldis repository at pinned release tag
-aldis_ref="v0.8.0-a4"
-aldis_expected_sha="c7889201b78efce378e2d77965588255a78ec57a"
-aldis_dir="$root/build/aldis-$aldis_ref"
-if [ ! -d "$aldis_dir/.git" ]; then
-    echo "=== Fetching Aldis at $aldis_ref ==="
-    git clone https://github.com/kscharpf/aldis.git "$aldis_dir"
+# 5. Fetch metal-ccsds repository at pinned release tag
+metal_ccsds_ref="v0.10.0"
+metal_ccsds_expected_sha="2e229df7e017cd8d15dd6f213b1f39b8191b08f0"
+metal_ccsds_dir="$root/build/metal-ccsds-$metal_ccsds_ref"
+if [ ! -d "$metal_ccsds_dir/.git" ]; then
+    echo "=== Fetching metal-ccsds at $metal_ccsds_ref ==="
+    git clone https://github.com/kscharpf/metal-ccsds.git "$metal_ccsds_dir"
 else
-    (cd "$aldis_dir" && git fetch --tags --force origin)
+    (cd "$metal_ccsds_dir" && git fetch --tags --force origin)
 fi
-(cd "$aldis_dir" && git checkout "$aldis_ref")
-aldis_actual_sha="$(git -C "$aldis_dir" rev-parse HEAD)"
-if [ "$aldis_actual_sha" != "$aldis_expected_sha" ]; then
-    echo "FAIL: Aldis $aldis_ref resolved to $aldis_actual_sha, expected $aldis_expected_sha" >&2
+(cd "$metal_ccsds_dir" && git checkout "$metal_ccsds_ref")
+metal_ccsds_actual_sha="$(git -C "$metal_ccsds_dir" rev-parse HEAD)"
+if [ "$metal_ccsds_actual_sha" != "$metal_ccsds_expected_sha" ]; then
+    echo "FAIL: metal-ccsds $metal_ccsds_ref resolved to $metal_ccsds_actual_sha, expected $metal_ccsds_expected_sha" >&2
     exit 1
 fi
 
@@ -116,13 +116,13 @@ run_case() {
     staging="$root/build/$build_type/usr/local/cpu1"
     out_dir="$root/build/runs-$build_type-run$run_num-$case_name"
     echo "=== Running $case_name against $build_type (run $run_num) ==="
-    cargo run --manifest-path "$aldis_dir/refapp/Cargo.toml" -p refapp-harness -- \
+    cargo run --manifest-path "$metal_ccsds_dir/refapp/Cargo.toml" -p refapp-harness -- \
         run-node "$case_name" --out "$out_dir" cfs "$staging" 5010
 
     # Verify byte-for-byte equality with golden trace
-    if ! cmp -s "$out_dir/$case_name.jsonl" "$aldis_dir/refapp/golden/$case_name.jsonl"; then
+    if ! cmp -s "$out_dir/$case_name.jsonl" "$metal_ccsds_dir/refapp/golden/$case_name.jsonl"; then
         echo "FAIL: $out_dir/$case_name.jsonl does not match golden trace" >&2
-        diff -u "$aldis_dir/refapp/golden/$case_name.jsonl" "$out_dir/$case_name.jsonl" >&2 || true
+        diff -u "$metal_ccsds_dir/refapp/golden/$case_name.jsonl" "$out_dir/$case_name.jsonl" >&2 || true
         exit 1
     fi
 

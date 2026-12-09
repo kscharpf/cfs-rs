@@ -13,7 +13,7 @@ test = false
 doctest = false
 
 [dependencies]
-aldis = { workspace = true }
+metal-ccsds = { workspace = true }
 cfe = { workspace = true }
 cfe-sys = { workspace = true }
 node-glue = { workspace = true }

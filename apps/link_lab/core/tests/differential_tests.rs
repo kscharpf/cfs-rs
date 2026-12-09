@@ -353,7 +353,7 @@ fn run_trace(case_name: &str) {
             actual.0, expected.0,
             "case {case_name}: extracted packet {i} timestamp mismatch",
         );
-        let packet = aldis::spp::SpacePacket::decode(&actual.1)
+        let packet = metal_ccsds::spp::SpacePacket::decode(&actual.1)
             .expect("extracted packet should be valid SpacePacket");
         let apid = packet.apid().get();
         if expected.1 == 20 {

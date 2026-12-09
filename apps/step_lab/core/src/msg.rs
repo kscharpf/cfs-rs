@@ -1,6 +1,6 @@
 //! Internal Software Bus message layouts for the `link_lab` scenario (docs/design/link-lab.md §4.4).
 //!
-//! Free of Aldis dependencies and panic-free.
+//! Free of `metal-ccsds` dependencies and panic-free.
 
 /// Maximum unit size supported in a `WAKE_RX` message.
 pub const MAX_UNIT_LEN: usize = 1024;
