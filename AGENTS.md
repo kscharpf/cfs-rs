@@ -17,11 +17,11 @@ Rules for coding agents working on **cfs-rs**. Mechanics and process details are
 | `crates/cfe` | Safe wrappers | `no_std` library; safe wrappers (`es`, `evs`, `sb`, `msg`, `osal::TcpStream`); all app-side `unsafe` lives here, each block with a `// SAFETY:` comment. |
 | `apps/<app>/core` (e.g., `link-lab-core`) | Sans-I/O app logic | `no_std` library; `#![forbid(unsafe_code)]`, flight lint set, no heap, no dependency on `cfe`. |
 | `apps/<app>` (`link_lab`, `step_lab`, `cmd_lab`, `hk_lab`, `pl_lab`) | Thin cFS glue | `staticlib` cFS app; `#![deny(unsafe_code)]` with one `#[expect]` on the exported entry point. |
-| `apps/node_glue` | Shared node SB glue | `#![no_std]`, `#![forbid(unsafe_code)]`, free of `aldis`; shared SB message helpers for node apps. |
+| `apps/node_glue` | Shared node SB glue | `#![no_std]`, `#![forbid(unsafe_code)]`, free of `metal-ccsds`; shared SB message helpers for node apps. |
 | `modules/msg/replaced.cmake` | Symbol switch | Lists every `CFE_MSG_*` function exported by `cfe-msg-ffi`. Keep 1:1 with `#[unsafe(no_mangle)]` exports. |
 | `cfs/` | cFS v7.0.1 submodule | Read-only reference. Never modify. |
 
-- **Aldis scope:** Aldis is used under `apps/` only (`crates/cfe-msg*`, `crates/cfe*`, `apps/step_lab*`, and `apps/node_glue` stay free of Aldis).
+- **metal-ccsds scope:** `metal-ccsds` is used under `apps/` only (`crates/cfe-msg*`, `crates/cfe*`, `apps/step_lab*`, and `apps/node_glue` stay free of `metal-ccsds`).
 
 ## Code rules
 

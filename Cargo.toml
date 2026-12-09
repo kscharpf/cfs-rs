@@ -30,9 +30,9 @@ cfe = { path = "crates/cfe" }
 step-lab-core = { path = "apps/step_lab/core" }
 link-lab-core = { path = "apps/link_lab/core" }
 node-glue = { path = "apps/node_glue" }
-aldis = { git = "https://github.com/kscharpf/aldis.git", tag = "v0.8.0-a4", default-features = false, features = ["core", "spp", "epp", "tm", "tc", "aos", "uslp", "link", "cop1", "time", "spp-time"] }
-refapp-scenario = { git = "https://github.com/kscharpf/aldis.git", tag = "v0.8.0-a4" }
-refapp-flight = { git = "https://github.com/kscharpf/aldis.git", tag = "v0.8.0-a4" }
+metal-ccsds = { git = "https://github.com/kscharpf/metal-ccsds.git", tag = "v0.10.0", default-features = false, features = ["core", "spp", "epp", "tm", "tc", "aos", "uslp", "link", "cop1", "time", "spp-time"] }
+refapp-scenario = { git = "https://github.com/kscharpf/metal-ccsds.git", tag = "v0.10.0" }
+refapp-flight = { git = "https://github.com/kscharpf/metal-ccsds.git", tag = "v0.10.0" }
 
 [workspace.lints.rust]
 unsafe_code = "warn"

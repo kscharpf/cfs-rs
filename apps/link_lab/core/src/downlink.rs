@@ -1,36 +1,31 @@
 //! Downlink state and frame processing for TM, AOS, and USLP.
 
+use core::marker::PhantomData;
 use core::num::NonZeroU64;
 
-use aldis::aos::{
-    AosEdition, AosPhysicalChannelConfig, AosVirtualChannelConfig,
-    DataFieldContent as AosDataFieldContent, fhec,
+use metal_ccsds::aos::{
+    AosEdition, DataFieldContent as AosDataFieldContent,
+    PhysicalChannelConfig as AosPhysicalChannelConfig, VcConfig as AosVirtualChannelConfig, fhec,
 };
-use aldis::core::crc::write_fecf;
-use aldis::core::engine::Actions;
-use aldis::core::ids::{MapId, SpacecraftId, VcId};
-use aldis::core::time::Duration;
-use aldis::core::{Error, ErrorKind, Result};
-use aldis::link::common::{IdlePacketKind, IdlePolicy, Qos, ValidPvns};
-use aldis::link::generator::{
-    GeneratorInput, GeneratorOutput, PacketGenerator, PacketGeneratorConfig,
+use metal_ccsds::core::crc::write_fecf;
+use metal_ccsds::core::ids::{MapId, SpacecraftId, VcId};
+use metal_ccsds::core::time::Duration;
+use metal_ccsds::core::{Error, ErrorKind, Result};
+use metal_ccsds::link::common::{IdlePacketKind, IdlePolicy, Qos, ValidPvns};
+use metal_ccsds::link::generator::{PacketGenerator, PacketGeneratorConfig};
+use metal_ccsds::link::mux::{
+    AosChannel, AosVc, ChannelMux, ChannelMuxConfig, ChannelScope, MuxOfferMeta, MuxOutput, Offer,
+    TmChannel, TmOffer, UslpChannel, UslpOffer, UslpVc, VcConfig as MuxVcConfig,
 };
-use aldis::link::mux::{
-    AosChannel, AosVc, ChannelMux, ChannelMuxConfig, FrameClass, MuxInput, MuxOutput, MuxProtocol,
-    Offer, Scope, TmChannel, TmOffer, TmVc, UslpChannel, UslpOffer, UslpVc,
-    VcConfig as MuxVcConfig,
+use metal_ccsds::link::policy::MuxPolicy;
+use metal_ccsds::link::protocol::{AosParams, PacketChannel, UslpParams};
+use metal_ccsds::tm::{
+    DataFieldContent as TmDataFieldContent, FirstHeaderPointer,
+    PhysicalChannelConfig as TmPhysicalChannelConfig, VcConfig as TmVirtualChannelConfig,
 };
-use aldis::link::policy::MuxPolicy;
-use aldis::link::protocol::{
-    Aos, AosParams, AosPointer, PacketProtocol, Tm, TmParams, Uslp, UslpParams,
-};
-use aldis::tm::{
-    DataFieldContent as TmDataFieldContent, TmPhysicalChannelConfig, TmVirtualChannelConfig,
-};
-use aldis::uslp::{
-    FirstHeaderPointer, OcfUse, PhysicalChannelConfig as UslpPhysicalChannelConfig,
-    SourceOrDestination, TransferFrameType, Upid, VcConfig as UslpCodecVcConfig, VcParams,
-    VcfCountLen,
+use metal_ccsds::uslp::{
+    OcfUse, PhysicalChannelConfig as UslpPhysicalChannelConfig, SourceOrDestination,
+    TransferFrameType, Upid, VcConfig as UslpCodecVcConfig, VcParams, VcfCountLen,
 };
 use refapp_scenario::generated::{aos, tm, uslp_down};
 use refapp_scenario::{Instant, Variant};
@@ -100,50 +95,52 @@ const _: () = {
 };
 
 /// Type alias for the downlink channel multiplexer.
-type DownMux<P> = ChannelMux<P, 3, TM_FRAME_LEN>;
+type DownMux = ChannelMux<3, TM_FRAME_LEN>;
 
 const fn mux_priority(rank: u8) -> u8 {
     u8::MAX.saturating_sub(rank)
 }
 
-fn none<A: Copy, const N: usize>(actions: Actions<A, N>) -> Result<()> {
-    if actions.is_empty() {
-        Ok(())
-    } else {
-        Err(Error::new(ErrorKind::InternalError))
-    }
-}
+/// Marker for the TM downlink protocol.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Tm;
+
+/// Marker for the AOS downlink protocol.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Aos;
+
+/// Marker for the USLP downlink protocol.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Uslp;
 
 /// Protocol-specific downlink behaviour behind [`FrameDownlink`].
-trait DownProtocol: PacketProtocol + MuxProtocol {
+trait DownProtocol {
     /// Octets of the data field the generator produces (at most [`TM_DATA_FIELD_LEN`]).
     const FIELD_LEN: usize;
     /// Idle virtual channel offering `IdleField`s when no data VC offers (AOS), or `None` for OID.
-    const IDLE_VC: Option<Self::Vc>;
+    const IDLE_VC: Option<u8>;
     /// Maximum packet length accepted by the generators, in octets.
     const MAX_PACKET_LEN: u16;
     /// Idle fill octet.
     const IDLE_PATTERN: u8;
 
-    /// Converts a [`DataVc`] into the protocol's typed VC identifier.
-    fn data_vcid(vc: DataVc) -> Self::Vc;
+    /// Converts a [`DataVc`] into the protocol's raw VC identifier.
+    fn data_vcid(vc: DataVc) -> u8;
 
     /// Validates protocol-specific fields in `config`.
     fn validate_config(config: &LinkConfig) -> Result<()>;
 
-    /// Protocol parameters for the packet generators.
-    fn generator_params() -> Result<<Self as PacketProtocol>::Params>;
+    /// Channel configuration for the packet generators.
+    fn channel(vc: u8) -> Result<PacketChannel>;
 
     /// Builds the channel multiplexer for `config`.
-    fn make_mux(config: &LinkConfig) -> Result<DownMux<Self>>;
+    fn make_mux(config: &LinkConfig) -> Result<DownMux>;
 
     /// Builds protocol offer metadata from the generator's field pointer.
-    fn offer_meta(
-        pointer: <Self as PacketProtocol>::FieldPointer,
-    ) -> <Self as MuxProtocol>::OfferMeta;
+    fn offer_meta(pointer: u16) -> Result<MuxOfferMeta>;
 
     /// Updates the OCF slot(s) of `mux` to `ocf`.
-    fn set_ocf(mux: &mut DownMux<Self>, ocf: [u8; 4]) -> Result<()>;
+    fn set_ocf(mux: &mut DownMux, ocf: [u8; 4]) -> Result<()>;
 
     /// Finishes the emitted frame in-place (FHEC where present, then FECF).
     fn finish(frame: &mut [u8]) -> Result<()>;
@@ -151,12 +148,12 @@ trait DownProtocol: PacketProtocol + MuxProtocol {
 
 impl DownProtocol for Tm {
     const FIELD_LEN: usize = TM_DATA_FIELD_LEN;
-    const IDLE_VC: Option<Self::Vc> = None;
+    const IDLE_VC: Option<u8> = None;
     const MAX_PACKET_LEN: u16 = tm::MAX_PACKET_LENGTH;
     const IDLE_PATTERN: u8 = tm::IDLE_PATTERN;
 
-    fn data_vcid(vc: DataVc) -> Self::Vc {
-        vc.tm_vcid()
+    fn data_vcid(vc: DataVc) -> u8 {
+        vc.tm_vcid().get()
     }
 
     fn validate_config(config: &LinkConfig) -> Result<()> {
@@ -166,11 +163,13 @@ impl DownProtocol for Tm {
         Ok(())
     }
 
-    fn generator_params() -> Result<TmParams> {
-        Ok(TmParams)
+    fn channel(vc: u8) -> Result<PacketChannel> {
+        Ok(PacketChannel::Tm {
+            vc: VcId::<3>::try_from(vc)?,
+        })
     }
 
-    fn make_mux(config: &LinkConfig) -> Result<DownMux<Self>> {
+    fn make_mux(config: &LinkConfig) -> Result<DownMux> {
         let scid = config.spacecraft_id;
         let physical =
             TmPhysicalChannelConfig::new(usize::from(config.tm_frame_length), config.tm_fecf)?;
@@ -178,34 +177,28 @@ impl DownProtocol for Tm {
             TmChannel::new(physical, scid, VcId::<3>::from_const::<{ tm::VCID_IDLE }>());
         channel.mc_ocf = Some(tm::OCF_INITIAL.to_be_bytes());
         let vc = |id: VcId<3>| {
-            MuxVcConfig::<Self>::new(TmVc::new(TmVirtualChannelConfig::new(
-                id,
-                TmDataFieldContent::Packets,
-            )))
+            MuxVcConfig::from(TmVirtualChannelConfig::new(id, TmDataFieldContent::Packets))
         };
         let vcs = [
             vc(DataVc::Realtime.tm_vcid()).with_priority(mux_priority(tm::PRIORITY_REALTIME)),
             vc(DataVc::Payload.tm_vcid()).with_priority(mux_priority(tm::PRIORITY_PAYLOAD)),
             vc(VcId::<3>::from_const::<{ tm::VCID_IDLE }>()),
         ];
-        let mux_config = ChannelMuxConfig::<Self, 3>::new(channel, MuxPolicy::FixedPriority, &vcs)?;
+        let mux_config =
+            ChannelMuxConfig::<3>::new(channel.into(), MuxPolicy::FixedPriority, &vcs)?;
         ChannelMux::new(mux_config)
     }
 
-    fn offer_meta(pointer: aldis::tm::FirstHeaderPointer) -> TmOffer {
-        TmOffer {
+    fn offer_meta(pointer: u16) -> Result<MuxOfferMeta> {
+        let pointer =
+            FirstHeaderPointer::new(pointer).ok_or(Error::new(ErrorKind::InternalError))?;
+        Ok(MuxOfferMeta::Tm(TmOffer {
             pointer: Some(pointer),
-        }
+        }))
     }
 
-    fn set_ocf(mux: &mut DownMux<Self>, ocf: [u8; 4]) -> Result<()> {
-        none(mux.step(
-            MuxInput::SetOcf {
-                scope: Scope::Mc,
-                ocf,
-            },
-            &mut [],
-        )?)
+    fn set_ocf(mux: &mut DownMux, ocf: [u8; 4]) -> Result<()> {
+        mux.set_ocf(ChannelScope::MasterChannel, ocf)
     }
 
     fn finish(frame: &mut [u8]) -> Result<()> {
@@ -213,20 +206,20 @@ impl DownProtocol for Tm {
     }
 }
 
-fn make_aos_vc(scid: SpacecraftId<10>, id: VcId<6>, rank: u8) -> Result<MuxVcConfig<Aos>> {
+fn make_aos_vc(scid: SpacecraftId<10>, id: VcId<6>, rank: u8) -> Result<MuxVcConfig> {
     let config = AosVirtualChannelConfig::new(scid, id, AosDataFieldContent::Mpdu)?;
     let params = AosVc::new(config.with_ocf()).with_initial_ocf(tm::OCF_INITIAL.to_be_bytes())?;
-    Ok(MuxVcConfig::<Aos>::new(params).with_priority(mux_priority(rank)))
+    Ok(MuxVcConfig::from(params).with_priority(mux_priority(rank)))
 }
 
 impl DownProtocol for Aos {
     const FIELD_LEN: usize = AOS_MPDU_LEN;
-    const IDLE_VC: Option<Self::Vc> = Some(VcId::<6>::from_const::<{ aos::VCID_IDLE }>());
+    const IDLE_VC: Option<u8> = Some(aos::VCID_IDLE);
     const MAX_PACKET_LEN: u16 = aos::MAX_PACKET_LENGTH;
     const IDLE_PATTERN: u8 = aos::IDLE_PATTERN;
 
-    fn data_vcid(vc: DataVc) -> Self::Vc {
-        vc.aos_vcid()
+    fn data_vcid(vc: DataVc) -> u8 {
+        vc.aos_vcid().get()
     }
 
     fn validate_config(config: &LinkConfig) -> Result<()> {
@@ -240,13 +233,16 @@ impl DownProtocol for Aos {
         Ok(())
     }
 
-    fn generator_params() -> Result<AosParams> {
-        Ok(AosParams {
-            edition: AosEdition::Issue5,
+    fn channel(vc: u8) -> Result<PacketChannel> {
+        Ok(PacketChannel::Aos {
+            vc: VcId::<6>::try_from(vc)?,
+            params: AosParams {
+                edition: AosEdition::Issue5,
+            },
         })
     }
 
-    fn make_mux(config: &LinkConfig) -> Result<DownMux<Self>> {
+    fn make_mux(config: &LinkConfig) -> Result<DownMux> {
         let scid = config.spacecraft_id;
         let physical = AosPhysicalChannelConfig::new(
             usize::from(config.aos_frame_length),
@@ -265,26 +261,23 @@ impl DownProtocol for Aos {
                 aos::PRIORITY_IDLE,
             )?,
         ];
-        let mux_config = ChannelMuxConfig::<Self, 3>::new(channel, MuxPolicy::FixedPriority, &vcs)?;
+        let mux_config =
+            ChannelMuxConfig::<3>::new(channel.into(), MuxPolicy::FixedPriority, &vcs)?;
         ChannelMux::new(mux_config)
     }
 
-    fn offer_meta(_pointer: AosPointer) {}
+    fn offer_meta(_pointer: u16) -> Result<MuxOfferMeta> {
+        Ok(MuxOfferMeta::Aos)
+    }
 
-    fn set_ocf(mux: &mut DownMux<Self>, ocf: [u8; 4]) -> Result<()> {
+    fn set_ocf(mux: &mut DownMux, ocf: [u8; 4]) -> Result<()> {
         let vcs = [
-            DataVc::Realtime.aos_vcid(),
-            DataVc::Payload.aos_vcid(),
-            VcId::<6>::from_const::<{ aos::VCID_IDLE }>(),
+            DataVc::Realtime.aos_vcid().get(),
+            DataVc::Payload.aos_vcid().get(),
+            aos::VCID_IDLE,
         ];
         for id in vcs {
-            none(mux.step(
-                MuxInput::SetOcf {
-                    scope: Scope::Vc(id),
-                    ocf,
-                },
-                &mut [],
-            )?)?;
+            mux.set_ocf(ChannelScope::VirtualChannel(id), ocf)?;
         }
         Ok(())
     }
@@ -299,7 +292,7 @@ impl DownProtocol for Aos {
     }
 }
 
-fn make_uslp_vc(scid: SpacecraftId<16>, id: VcId<6>, rank: u8) -> Result<MuxVcConfig<Uslp>> {
+fn make_uslp_vc(scid: SpacecraftId<16>, id: VcId<6>, rank: u8) -> Result<MuxVcConfig> {
     let mut codec = VcParams::new(TransferFrameType::Fixed);
     codec.vcf_count_len_sequence = VcfCountLen::new(uslp_down::VCF_COUNT_LENGTH_SEQUENCE)?;
     codec.vcf_count_len_expedited = VcfCountLen::new(uslp_down::VCF_COUNT_LENGTH_EXPEDITED)?;
@@ -311,17 +304,17 @@ fn make_uslp_vc(scid: SpacecraftId<16>, id: VcId<6>, rank: u8) -> Result<MuxVcCo
         Qos::Expedited,
         false,
     )?;
-    Ok(MuxVcConfig::<Uslp>::new(params).with_priority(mux_priority(rank)))
+    Ok(MuxVcConfig::from(params).with_priority(mux_priority(rank)))
 }
 
 impl DownProtocol for Uslp {
     const FIELD_LEN: usize = USLP_TFDF_LEN;
-    const IDLE_VC: Option<Self::Vc> = None;
+    const IDLE_VC: Option<u8> = None;
     const MAX_PACKET_LEN: u16 = uslp_down::MAX_PACKET_LENGTH;
     const IDLE_PATTERN: u8 = uslp_down::IDLE_PATTERN;
 
-    fn data_vcid(vc: DataVc) -> Self::Vc {
-        vc.uslp_vcid()
+    fn data_vcid(vc: DataVc) -> u8 {
+        vc.uslp_vcid().get()
     }
 
     fn validate_config(config: &LinkConfig) -> Result<()> {
@@ -331,15 +324,18 @@ impl DownProtocol for Uslp {
         Ok(())
     }
 
-    fn generator_params() -> Result<UslpParams> {
-        UslpParams::new(
-            Upid::Packets,
-            MapId::<4>::from_const::<{ uslp_down::MAP_ID }>(),
-            Qos::Expedited,
-        )
+    fn channel(vc: u8) -> Result<PacketChannel> {
+        Ok(PacketChannel::Uslp {
+            vc: VcId::<6>::try_from(vc)?,
+            params: UslpParams::new(
+                Upid::Packets,
+                MapId::<4>::from_const::<{ uslp_down::MAP_ID }>(),
+                Qos::Expedited,
+            )?,
+        })
     }
 
-    fn make_mux(config: &LinkConfig) -> Result<DownMux<Self>> {
+    fn make_mux(config: &LinkConfig) -> Result<DownMux> {
         let scid = SpacecraftId::<16>::new(config.spacecraft_id.get())
             .ok_or(Error::new(ErrorKind::InvalidConfig))?;
         let physical = UslpPhysicalChannelConfig::new(
@@ -367,22 +363,17 @@ impl DownProtocol for Uslp {
                 uslp_down::PRIORITY_PAYLOAD,
             )?,
         ];
-        let mux_config = ChannelMuxConfig::<Self, 3>::new(channel, MuxPolicy::FixedPriority, &vcs)?;
+        let mux_config =
+            ChannelMuxConfig::<3>::new(channel.into(), MuxPolicy::FixedPriority, &vcs)?;
         ChannelMux::new(mux_config)
     }
 
-    fn offer_meta(_pointer: FirstHeaderPointer) -> UslpOffer {
-        UslpOffer::default()
+    fn offer_meta(_pointer: u16) -> Result<MuxOfferMeta> {
+        Ok(MuxOfferMeta::Uslp(UslpOffer::default()))
     }
 
-    fn set_ocf(mux: &mut DownMux<Self>, ocf: [u8; 4]) -> Result<()> {
-        none(mux.step(
-            MuxInput::SetOcf {
-                scope: Scope::Mc,
-                ocf,
-            },
-            &mut [],
-        )?)
+    fn set_ocf(mux: &mut DownMux, ocf: [u8; 4]) -> Result<()> {
+        mux.set_ocf(ChannelScope::MasterChannel, ocf)
     }
 
     fn finish(frame: &mut [u8]) -> Result<()> {
@@ -391,14 +382,13 @@ impl DownProtocol for Uslp {
 }
 
 fn make_generator<P: DownProtocol, const Q: usize>(
-    vc: P::Vc,
+    vc: u8,
     deadline_us: Option<u64>,
     policy: IdlePolicy,
     max_packet_len: usize,
-) -> Result<PacketGenerator<P, TM_DATA_FIELD_LEN, Q>> {
-    let config = PacketGeneratorConfig::<P>::new(
-        vc,
-        P::generator_params()?,
+) -> Result<PacketGenerator<TM_DATA_FIELD_LEN, Q>> {
+    let config = PacketGeneratorConfig::new(
+        P::channel(vc)?,
         P::FIELD_LEN,
         ValidPvns::SPACE,
         max_packet_len,
@@ -410,52 +400,45 @@ fn make_generator<P: DownProtocol, const Q: usize>(
     PacketGenerator::new(config)
 }
 
-/// Per-virtual-channel downlink generator and multiplexer hold state.
+/// Per-virtual-channel downlink generator.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct VcChannel<P: DownProtocol, const Q: usize = TM_QUEUE_LEN> {
-    vc: P::Vc,
-    generator: PacketGenerator<P, TM_DATA_FIELD_LEN, Q>,
-    held: bool,
+struct VcChannel<const Q: usize = TM_QUEUE_LEN> {
+    vc: u8,
+    generator: PacketGenerator<TM_DATA_FIELD_LEN, Q>,
 }
 
-impl<P: DownProtocol, const Q: usize> VcChannel<P, Q> {
-    fn new(
-        vc: P::Vc,
+impl<const Q: usize> VcChannel<Q> {
+    fn new<P: DownProtocol>(
+        vc: u8,
         deadline_us: Option<u64>,
         policy: IdlePolicy,
         max_packet_len: usize,
     ) -> Result<Self> {
         Ok(Self {
             vc,
-            generator: make_generator(vc, deadline_us, policy, max_packet_len)?,
-            held: false,
+            generator: make_generator::<P, Q>(vc, deadline_us, policy, max_packet_len)?,
         })
     }
 
-    fn offer(&mut self, mux: &mut DownMux<P>, now: Instant, field_buf: &mut [u8]) -> Result<()> {
-        if self.held {
+    fn offer<P: DownProtocol>(
+        &mut self,
+        mux: &mut DownMux,
+        now: Instant,
+        field_buf: &mut [u8],
+    ) -> Result<()> {
+        if mux.is_slot_occupied(self.vc) {
             return Ok(());
         }
-        let actions = self
-            .generator
-            .step(GeneratorInput::Release, now, field_buf)?;
-        match actions.get(0) {
-            Some(GeneratorOutput::DataField(data)) => {
-                let octets = data
-                    .field
-                    .slice(field_buf)
-                    .ok_or(Error::new(ErrorKind::InternalError))?;
-                none(mux.step(
-                    MuxInput::Offer(Offer {
-                        vc: self.vc,
-                        field: octets,
-                        meta: P::offer_meta(data.pointer),
-                    }),
-                    &mut [],
-                )?)?;
-                self.held = true;
-            }
-            Some(GeneratorOutput::Discarded { .. }) | None => {}
+        if let Some(data) = self.generator.release(now, field_buf)? {
+            let octets = data
+                .field
+                .slice(field_buf)
+                .ok_or(Error::new(ErrorKind::InternalError))?;
+            mux.offer(Offer {
+                vc: self.vc,
+                field: octets,
+                meta: P::offer_meta(data.pointer)?,
+            })?;
         }
         Ok(())
     }
@@ -464,14 +447,15 @@ impl<P: DownProtocol, const Q: usize> VcChannel<P, Q> {
 /// Protocol-generic frame downlink state machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct FrameDownlink<P: DownProtocol> {
-    /// Per-VC packet generators and multiplexer hold flags in serving order (Realtime, Payload).
-    vcs: [VcChannel<P, TM_QUEUE_LEN>; 2],
+    /// Per-VC packet generators in serving order (Realtime, Payload).
+    vcs: [VcChannel<TM_QUEUE_LEN>; 2],
     /// Optional idle VC offering `IdleField`s when no data VC offers (AOS VC 7).
-    idle: Option<VcChannel<P, 1>>,
+    idle: Option<VcChannel<1>>,
     /// Channel multiplexer.
-    mux: DownMux<P>,
+    mux: DownMux,
     /// Downlink frame slot period in microseconds (`None` if disabled/zero).
     slot_period_us: Option<NonZeroU64>,
+    _protocol: PhantomData<P>,
 }
 
 impl<P: DownProtocol> FrameDownlink<P> {
@@ -480,7 +464,7 @@ impl<P: DownProtocol> FrameDownlink<P> {
         P::validate_config(config)?;
         let max_pkt = usize::from(P::MAX_PACKET_LEN);
         let idle = match P::IDLE_VC {
-            Some(vc) => Some(VcChannel::<P, 1>::new(
+            Some(vc) => Some(VcChannel::<1>::new::<P>(
                 vc,
                 None,
                 IdlePolicy::IdleField,
@@ -490,13 +474,13 @@ impl<P: DownProtocol> FrameDownlink<P> {
         };
         Ok(Self {
             vcs: [
-                VcChannel::new(
+                VcChannel::new::<P>(
                     P::data_vcid(DataVc::Realtime),
                     Some(config.vc_realtime_deadline_us),
                     IdlePolicy::Oid,
                     max_pkt,
                 )?,
-                VcChannel::new(
+                VcChannel::new::<P>(
                     P::data_vcid(DataVc::Payload),
                     Some(config.vc_payload_deadline_us),
                     IdlePolicy::Oid,
@@ -506,6 +490,7 @@ impl<P: DownProtocol> FrameDownlink<P> {
             idle,
             mux: P::make_mux(config)?,
             slot_period_us: NonZeroU64::new(config.frame_slot_us),
+            _protocol: PhantomData,
         })
     }
 
@@ -515,11 +500,7 @@ impl<P: DownProtocol> FrameDownlink<P> {
             DataVc::Realtime => realtime,
             DataVc::Payload => payload,
         };
-        none(
-            channel
-                .generator
-                .step(GeneratorInput::SubmitPacket(packet), now, &mut [])?,
-        )
+        channel.generator.submit_packet(packet, now)
     }
 
     #[must_use]
@@ -546,33 +527,20 @@ impl<P: DownProtocol> FrameDownlink<P> {
     ) -> Result<()> {
         for ch in &mut self.vcs {
             if ch.generator.next_deadline().is_some_and(|due| due <= now) {
-                none(ch.generator.step(GeneratorInput::Timeout, now, field_buf)?)?;
+                ch.generator.timeout(now);
             }
-            ch.offer(&mut self.mux, now, field_buf)?;
+            ch.offer::<P>(&mut self.mux, now, field_buf)?;
         }
         if let Some(idle) = self.idle.as_mut() {
-            idle.offer(&mut self.mux, now, field_buf)?;
+            idle.offer::<P>(&mut self.mux, now, field_buf)?;
         }
 
         P::set_ocf(&mut self.mux, ocf)?;
 
-        let actions = self.mux.step(MuxInput::Opportunity, frame_buf)?;
+        let actions = self.mux.opportunity(frame_buf)?;
         let Some(MuxOutput::Transmit(sent)) = actions.get(0) else {
             return Err(Error::new(ErrorKind::InternalError));
         };
-
-        if sent.class == FrameClass::Data {
-            for ch in &mut self.vcs {
-                if ch.vc == sent.vc {
-                    ch.held = false;
-                }
-            }
-            if let Some(idle) = self.idle.as_mut()
-                && idle.vc == sent.vc
-            {
-                idle.held = false;
-            }
-        }
 
         let octets = frame_buf
             .get_mut(sent.frame.start()..sent.frame.end())

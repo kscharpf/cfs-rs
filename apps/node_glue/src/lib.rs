@@ -1,6 +1,6 @@
 //! Shared Software Bus glue for node cFS applications.
 //!
-//! `#![no_std]`, `#![forbid(unsafe_code)]`, and free of `aldis`.
+//! `#![no_std]`, `#![forbid(unsafe_code)]`, and free of `metal-ccsds`.
 
 #![no_std]
 #![forbid(unsafe_code)]

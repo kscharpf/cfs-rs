@@ -3,9 +3,9 @@
 use core::net::Ipv4Addr;
 use core::num::NonZeroU16;
 
-use aldis::cop1::farm1::Farm1Window;
-use aldis::core::ErrorKind;
-use aldis::core::ids::{SpacecraftId, VcId};
+use metal_ccsds::cop1::farm1::Farm1Window;
+use metal_ccsds::core::ErrorKind;
+use metal_ccsds::core::ids::{SpacecraftId, VcId};
 use refapp_scenario::Variant;
 use refapp_scenario::generated::{
     SPACECRAFT_ID, aos, apid, cop1, link, tc, tm, uslp_down, uslp_up,
