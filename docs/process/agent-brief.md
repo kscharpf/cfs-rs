@@ -13,7 +13,7 @@ Every brief must state:
 
 ## Conventions for the implementer
 
-1. **Worktree:** Work in an isolated git worktree/branch created from `origin/main` (e.g., `.claude/worktrees/<branch>`).
+1. **Worktree:** Work in an isolated git worktree/branch created from `origin/main` (e.g., `.agents/worktrees/<branch>`).
 2. **Verify before pushing:** Run `make check` on the host and `make rs` in the container on the final commit before pushing.
 3. **Pushes & PR:** Confirm the PR is open (`gh pr view <n> --json state`) before pushing to an existing PR branch. Use conventional commit PR titles (e.g., `feat(msg): implement CFE_MSG_GetSize and CFE_MSG_SetSize`).
 4. **Clean up build artifacts if needed:** Do not commit `build/`, `target/`, or `*.log` files.
