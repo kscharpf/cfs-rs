@@ -1,6 +1,6 @@
 # Briefing an agent
 
-For the coordinator dispatching an `implementer` (`gemini-4-hydrogen-low`, Hydrogen with low effort), and for the implementer itself.
+For the coordinator dispatching an `implementer`, and for the implementer itself.
 
 ## The brief
 
